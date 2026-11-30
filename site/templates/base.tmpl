@@ -1,0 +1,49 @@
+{{define "base" -}}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{{/* Lets the stylesheet hold the search box's place before search.js un-hides it. */ -}}
+<script>document.documentElement.classList.add("js")</script>
+<title>{{template "title" .}}</title>
+<meta name="description" content="{{.Description}}">
+<link rel="icon" type="image/png" href="{{.Root}}static/favicon.png">
+{{/* LXGW WenKai sliced by unicode-range: a page downloads only the slices for the characters it shows. Version pinned.
+   Loaded as print media and switched on when it arrives, so a font host that hangs never holds up the text:
+   the page shows in the system Kai fonts and swaps when the font comes. */ -}}
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-bold.css" media="print" onload="this.media='all'">
+<noscript>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-bold.css">
+</noscript>
+<link rel="stylesheet" href="{{.Root}}static/site.css">
+<script src="{{.Root}}static/search.js" defer></script>
+{{- block "head" .}}{{end}}
+</head>
+<body>
+<a class="skip" href="#text">跳到正文</a>
+<header class="bar">
+  <a class="name" href="{{or .Root "./"}}">agent-from-zero</a>
+  {{- /* Hidden until search.js runs, so a visitor without scripts sees no dead control. */}}
+  <form class="search" role="search" data-root="{{.Root}}" onsubmit="return false" hidden>
+    <input id="search-input" type="search" name="q" placeholder="搜索全部章节" aria-label="搜索全部章节" autocomplete="off" spellcheck="false">
+    <div class="results" hidden>
+      <ol class="hits"></ol>
+      <p class="status" role="status"></p>
+    </div>
+  </form>
+  {{template "top" .}}
+</header>
+{{template "content" .}}
+<footer class="foot">
+  <span class="hand">agent-from-zero</span>
+  <span>参照实现 <a href="https://github.com/earendil-works/pi">pi</a> v1.7.0</span>
+  <a href="https://github.com/NoSugarCoffee/agent-from-zero">GitHub</a>
+  <a href="https://nosugarcoffee.github.io/">作者</a>
+</footer>
+</body>
+</html>
+{{end}}

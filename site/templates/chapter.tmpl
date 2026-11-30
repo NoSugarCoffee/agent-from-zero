@@ -1,0 +1,71 @@
+{{define "title"}}{{.Chapter.Label}} {{.Chapter.Title}} · agent-from-zero{{end}}
+
+{{define "top" -}}
+<p class="here">
+  {{- if .Here}}{{.Chapter.Label}}在图上：{{range $i, $layer := .Here}}{{if $i}}；{{end}}{{$layer.Layer}} · <b>{{range $j, $name := $layer.Blocks}}{{if $j}}、{{end}}{{$name}}{{end}}</b>{{end}}
+  {{- else}}{{.Chapter.Label}}讲的是整张图{{end -}}
+</p>
+<a class="minimap" href="{{.Root}}" aria-label="全景地图，这一章写的块标红；回到首页">
+  <ol>
+  {{- range .MiniMap}}
+    <li class="row"><span class="layer">{{.Name}}</span><ol class="cells">
+    {{- range .Cells}}<li class="cell {{.State}}"{{if eq .State "now"}} aria-current="true"{{end}} title="{{.Name}}">{{.Name}}</li>{{end -}}
+    </ol></li>
+  {{- end}}
+  </ol>
+</a>
+{{- end}}
+
+{{define "content" -}}
+<div class="page">
+  <details class="chapters-menu" id="chapters-menu" open>
+    <summary>全部章节</summary>
+    <nav class="chapters-nav" aria-label="全部章节">
+      <ol>
+      {{- range .Chapters}}
+        <li><a href="{{$.Root}}{{.Dir}}/"{{if eq .Dir $.Chapter.Dir}} aria-current="page"{{end}}><span class="no">{{.Label}}</span>{{.Title}}</a></li>
+      {{- end}}
+      {{- range .Planned}}
+        <li class="todo"><span class="no">{{.Label}}</span>{{.Title}}</li>
+      {{- end}}
+      </ol>
+    </nav>
+  </details>
+  <script>
+    // On a phone the chapter list starts folded; without JavaScript it stays open and readable.
+    if (window.matchMedia && matchMedia("(max-width: 900px)").matches) document.getElementById("chapters-menu").open = false;
+  </script>
+
+  <main class="text" id="text">
+    <header class="chapter-head">
+      <p class="label">{{.Chapter.Label}}</p>
+      <h1>{{.Chapter.Title}}</h1>
+    </header>
+    {{.Chapter.HTML}}
+    <nav class="pager" aria-label="上一章和下一章">
+      {{- with .Prev}}
+      <a class="prev" rel="prev" href="{{$.Root}}{{.Dir}}/"><span class="dir">上一章</span><span class="what">{{.Label}} {{.Title}}</span></a>
+      {{- end}}
+      {{- with .Next}}
+      <img class="cutout guide" src="{{$.Root}}static/tietou/pointing-right.png" alt="" width="90" height="87">
+      <a class="next" rel="next" href="{{$.Root}}{{.Dir}}/"><span class="dir">下一章</span><span class="what">{{.Label}} {{.Title}}</span></a>
+      {{- end}}
+      {{- with .NextPlanned}}
+      <img class="cutout guide" src="{{$.Root}}static/tietou/puzzled.png" alt="" width="74" height="90">
+      <div class="next todo"><span class="dir">下一章还没写</span><span class="what">{{.Label}} {{.Title}}</span></div>
+      {{- end}}
+    </nav>
+  </main>
+
+  <aside class="toc">
+    <nav class="sections" aria-label="这一章的小节">
+      <p class="toc-title">这一章</p>
+      <ol>
+      {{- range .Chapter.Sections}}
+        <li class="level-{{.Level}}"><a href="#{{.ID}}">{{.Title}}</a></li>
+      {{- end}}
+      </ol>
+    </nav>
+  </aside>
+</div>
+{{- end}}
