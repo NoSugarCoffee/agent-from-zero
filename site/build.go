@@ -69,6 +69,10 @@ func Build(chaptersDir, outDir, base string) error {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return fmt.Errorf("create %s: %w", outDir, err)
 	}
+	// Written first, so a build that fails halfway can still be cleared by the next one.
+	if err := os.WriteFile(filepath.Join(outDir, buildMarker), nil, 0o644); err != nil {
+		return fmt.Errorf("mark %s as a build: %w", outDir, err)
+	}
 	if err := copyFS(assets, "static", filepath.Join(outDir, "static")); err != nil {
 		return err
 	}
@@ -90,9 +94,24 @@ func Build(chaptersDir, outDir, base string) error {
 	return nil
 }
 
-// checkOutDirIsSafeToClear refuses an outDir that is, contains or lies inside the
-// chapters directory, because Build deletes outDir before writing.
+// buildMarker is the empty file Build leaves in every output directory; only a
+// directory holding it may be deleted by the next build.
+const buildMarker = ".afz-site-build"
+
+// checkOutDirIsSafeToClear allows Build to delete outDir only when it does not exist,
+// is empty, or holds buildMarker. Comparing paths cannot tell that ../Chapters, a
+// symlink or ../checks is source, so the directory has to say it is a build.
+// An outDir inside or around the chapters is refused as well, even when it does not
+// exist yet, so the output never lands in the source tree.
 func checkOutDirIsSafeToClear(chaptersDir, outDir string) error {
+	entries, err := os.ReadDir(outDir)
+	switch {
+	case os.IsNotExist(err):
+	case err != nil:
+		return fmt.Errorf("inspect output directory %s: %w", outDir, err)
+	case len(entries) > 0 && !slices.ContainsFunc(entries, func(entry fs.DirEntry) bool { return entry.Name() == buildMarker }):
+		return fmt.Errorf("output directory %s is not empty and is not a previous build (it has no %s file), and the build would delete it; choose an empty or new directory for --out", outDir, buildMarker)
+	}
 	chapters, err := filepath.Abs(chaptersDir)
 	if err != nil {
 		return fmt.Errorf("resolve %s: %w", chaptersDir, err)
@@ -150,11 +169,17 @@ func writePage(path string, tmpl *template.Template, view any) error {
 	return nil
 }
 
-// copyFS copies the tree at root of source into dest.
+// promptSuffix ends the notes a picture was generated from; the repository keeps them, the site does not need them.
+const promptSuffix = ".prompt.md"
+
+// copyFS copies the tree at root of source into dest, leaving out picture prompts.
 func copyFS(source fs.FS, root, dest string) error {
 	return fs.WalkDir(source, root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if strings.HasSuffix(path, promptSuffix) {
+			return nil
 		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {

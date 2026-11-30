@@ -2,6 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"image"
+	"image/png"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -25,11 +28,12 @@ func buildSite(t *testing.T) string {
 	return out
 }
 
-func countFiles(t *testing.T, dir string) int {
+// countPublished counts the files under dir that the site publishes: all but picture prompts.
+func countPublished(t *testing.T, dir string) int {
 	t.Helper()
 	count := 0
 	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
-		if err == nil && !entry.IsDir() {
+		if err == nil && !entry.IsDir() && !strings.HasSuffix(path, promptSuffix) {
 			count++
 		}
 		return err
@@ -56,7 +60,7 @@ func TestBuildWritesOnePagePerChapter(t *testing.T) {
 			if _, err := os.Stat(source); err != nil {
 				continue
 			}
-			if want, got := countFiles(t, source), countFiles(t, filepath.Join(out, dir, name)); want != got {
+			if want, got := countPublished(t, source), countPublished(t, filepath.Join(out, dir, name)); want != got {
 				t.Errorf("%s/%s: want %d files in output, got %d", dir, name, want, got)
 			}
 		}
@@ -64,6 +68,9 @@ func TestBuildWritesOnePagePerChapter(t *testing.T) {
 	err = filepath.WalkDir(out, func(path string, entry os.DirEntry, err error) error {
 		if err == nil && strings.HasSuffix(path, ".go") {
 			t.Errorf("Go source leaked into the site: %s", path)
+		}
+		if err == nil && strings.HasSuffix(path, promptSuffix) {
+			t.Errorf("picture prompt leaked into the site: %s", path)
 		}
 		return err
 	})
@@ -115,9 +122,27 @@ func TestLocalLinksResolve(t *testing.T) {
 	}
 }
 
+// pictureDir returns a chapter-like directory holding illustration/a.png, 3 by 2 pixels.
+func pictureDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "illustration"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(filepath.Join(dir, "illustration", "a.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := png.Encode(file, image.NewGray(image.Rect(0, 0, 3, 2))); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestRenderKeepsWhatTheChaptersUse(t *testing.T) {
 	source := "# 标题\n\n## 小节\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```go\nfunc main() {}\n```\n\n```diff\n-a\n+b\n```\n\n```demo\nhello\n```\n\n行内 `{\"pa` 结束。\n\n![图](illustration/a.png)\n\n[上一章](../01-messages/)\n"
-	html, _, err := Render([]byte(source))
+	html, _, err := Render([]byte(source), pictureDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,13 +166,36 @@ func TestRenderKeepsWhatTheChaptersUse(t *testing.T) {
 	}
 }
 
-func TestSectionsHaveStableIDs(t *testing.T) {
-	source := []byte("# 第 1 章 x\n\n## 同样的标题\n\n第一段。\n\n## 同样的标题\n\n### 子节\n\n第三段。\n")
-	html, sections, err := Render(source)
+func TestRenderSizesAndDefersPictures(t *testing.T) {
+	dir := pictureDir(t)
+	source := "# 标题\n\n![一](illustration/a.png)\n\n![二](illustration/a.png)\n\n![图](diagram/b.svg)\n"
+	html, _, err := Render([]byte(source), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, againSections, err := Render(source)
+	for _, want := range []string{
+		`<img src="illustration/a.png" alt="一" width="3" height="2">`,
+		`<img src="illustration/a.png" alt="二" loading="lazy" decoding="async" width="3" height="2">`,
+		`<img src="diagram/b.svg" alt="图" loading="lazy" decoding="async">`,
+	} {
+		if !strings.Contains(string(html), want) {
+			t.Errorf("rendered HTML lacks %s:\n%s", want, html)
+		}
+	}
+	_, _, err = Render([]byte("# 标题\n\n![缺](illustration/missing.png)\n"), dir)
+	if err == nil || !strings.Contains(err.Error(), "illustration/missing.png") {
+		t.Errorf("a PNG that is not there must be an error naming it, got %v", err)
+	}
+}
+
+func TestSectionsHaveStableIDs(t *testing.T) {
+	source := []byte("# 第 1 章 x\n\n## 同样的标题\n\n第一段。\n\n## 同样的标题\n\n### 子节\n\n第三段。\n")
+	dir := t.TempDir()
+	html, sections, err := Render(source, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, againSections, err := Render(source, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,6 +230,7 @@ func TestChapterLabelAndTitle(t *testing.T) {
 	cases := []struct{ line, label, title string }{
 		{"# 序章：地图与一条 prompt 的旅程", "序章", "地图与一条 prompt 的旅程"},
 		{"# 第 3 章 工具：定义、校验、执行", "第 3 章", "工具：定义、校验、执行"},
+		{"# 终章：地图上没写代码的部分", "终章", "地图上没写代码的部分"},
 	}
 	for _, c := range cases {
 		label, title, err := ParseTitle([]byte(c.line + "\n\n正文\n"))
@@ -209,6 +258,44 @@ func TestBuildRefusesToClearTheChapters(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(chaptersDir, "01-messages", "README.md")); err != nil {
 		t.Fatalf("chapters were damaged: %v", err)
+	}
+}
+
+func TestBuildClearsOnlyEmptyDirectoriesAndPreviousBuilds(t *testing.T) {
+	foreign := t.TempDir()
+	keep := filepath.Join(foreign, "notes.txt")
+	if err := os.WriteFile(keep, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := Build(chaptersDir, foreign, siteBase)
+	want := "output directory " + foreign + " is not empty and is not a previous build (it has no .afz-site-build file), and the build would delete it; choose an empty or new directory for --out"
+	if err == nil || err.Error() != want {
+		t.Errorf("Build into a foreign directory:\n got %v\nwant %s", err, want)
+	}
+	if content, err := os.ReadFile(keep); err != nil || string(content) != "mine" {
+		t.Fatalf("the foreign directory was touched: %q, %v", content, err)
+	}
+
+	empty := t.TempDir()
+	if err := Build(chaptersDir, empty, siteBase); err != nil {
+		t.Fatalf("an empty directory must be accepted: %v", err)
+	}
+	stale := filepath.Join(empty, "stale.html")
+	if err := os.WriteFile(stale, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Build(chaptersDir, empty, siteBase); err != nil {
+		t.Fatalf("a previous build must be accepted: %v", err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("a previous build must be cleared before writing, but %s survived", stale)
+	}
+	if _, err := os.Stat(filepath.Join(empty, buildMarker)); err != nil {
+		t.Errorf("the build lacks its marker: %v", err)
+	}
+
+	if err := Build(chaptersDir, filepath.Join(t.TempDir(), "new"), siteBase); err != nil {
+		t.Errorf("a directory that does not exist must be accepted: %v", err)
 	}
 }
 
@@ -245,6 +332,33 @@ func TestMapCoversEveryWrittenChapter(t *testing.T) {
 	misspelt.Summaries = map[string]string{"01-message": "x"}
 	if err := misspelt.Check(chapters); err == nil || !strings.Contains(err.Error(), `"01-message"`) {
 		t.Errorf("a summary for a directory that is not a chapter must be an error naming it, got %v", err)
+	}
+}
+
+func TestChapterSixTurnsOnlyItsBlocksWritten(t *testing.T) {
+	siteMap, chapters := loadRealMap(t)
+	const dir = "06-harness"
+	sixth := siteMap
+	sixth.Entries = maps.Clone(siteMap.Entries)
+	for key, entry := range sixth.Entries {
+		if strings.HasPrefix(entry.Where, "第 6 章 ") {
+			entry.Chapters = []string{dir}
+			sixth.Entries[key] = entry
+		}
+	}
+	withSixth := append(append([]Chapter{}, chapters...), Chapter{Dir: dir, Label: "第 6 章", Title: "最小 harness"})
+	if err := sixth.Check(withSixth); err != nil {
+		t.Fatalf("map data with chapter 6 listed must pass: %v", err)
+	}
+	before := siteMap.Written(chapters)
+	after := sixth.Written(withSixth)
+	for _, layer := range siteMap.Layers {
+		for _, block := range layer.Blocks {
+			turned := after[block.Key] && !before[block.Key]
+			if want := block.Mark == "6"; turned != want {
+				t.Errorf("block %q (mark %q, key %q): turned written=%v, want %v", block.Name, block.Mark, block.Key, turned, want)
+			}
+		}
 	}
 }
 
@@ -535,6 +649,15 @@ func TestHomeHidesNothingByDefault(t *testing.T) {
 	page := readPage(t, buildSite(t), ".")
 	if !regexp.MustCompile(`<div class="map" id="map">\s*<script>[^<]*prefers-reduced-motion[^<]*classList.add\("build"\)`).MatchString(page) {
 		t.Error(`the map must start with an inline script that adds the "build" class unless motion is reduced`)
+	}
+	// If home.js never runs, the hidden map must come back on its own.
+	inline := between(t, page, `<div class="map" id="map">`, `</script>`)
+	script, err := assets.ReadFile("static/home.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(inline, `if (!map.dataset.live) map.classList.remove("build")`) || !strings.Contains(string(script), `map.dataset.live = "1"`) {
+		t.Errorf("the inline script must remove .build after a timeout unless home.js set data-live; got %s", inline)
 	}
 }
 

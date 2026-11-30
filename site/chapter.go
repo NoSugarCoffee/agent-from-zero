@@ -26,7 +26,7 @@ type Chapter struct {
 	Sections    []Section
 }
 
-var titleLine = regexp.MustCompile(`^# (序章|第 \d+ 章)[：:\s]+(.+?)\s*$`)
+var titleLine = regexp.MustCompile(`^# (序章|终章|第 \d+ 章)[：:\s]+(.+?)\s*$`)
 
 // LoadChapters reads every chapters/<dir>/README.md, ordered by directory name (os.ReadDir sorts).
 func LoadChapters(chaptersDir string) ([]Chapter, error) {
@@ -56,7 +56,7 @@ func LoadChapters(chaptersDir string) ([]Chapter, error) {
 		if err != nil {
 			return nil, err
 		}
-		body, sections, err := Render(source)
+		body, sections, err := Render(source, filepath.Join(chaptersDir, entry.Name()))
 		if err != nil {
 			return nil, fmt.Errorf("render %s: %w", path, err)
 		}
@@ -65,12 +65,12 @@ func LoadChapters(chaptersDir string) ([]Chapter, error) {
 	return chapters, nil
 }
 
-// ParseTitle splits the first line "# 第 N 章 标题" or "# 序章：标题" into label and title.
+// ParseTitle splits the first line "# 第 N 章 标题", "# 序章：标题" or "# 终章：标题" into label and title.
 func ParseTitle(markdown []byte) (label, title string, err error) {
 	first, _, _ := strings.Cut(string(markdown), "\n")
 	match := titleLine.FindStringSubmatch(first)
 	if match == nil {
-		return "", "", fmt.Errorf("first line %q is not '# 序章：<title>' or '# 第 N 章 <title>'; fix the heading", first)
+		return "", "", fmt.Errorf("first line %q is not '# 序章：<title>', '# 终章：<title>' or '# 第 N 章 <title>'; fix the heading", first)
 	}
 	return match[1], match[2], nil
 }

@@ -4,7 +4,7 @@
       "name": "界面",
       "note": "用户碰得到的",
       "blocks": [
-        { "name": "一次性输出", "key": "ui", "mark": "6" },
+        { "name": "一次性输出", "key": "print", "mark": "6" },
         { "name": "JSON 事件流", "key": "ui", "mark": "7" },
         { "name": "交互式终端", "key": "ui", "mark": "7" },
         { "name": "RPC · SDK", "key": "end" }
@@ -96,10 +96,18 @@
       "pi": "core/system-prompt.ts、core/resource-loader.ts、core/tools/",
       "told": false
     },
+    "print": {
+      "chapters": [],
+      "where": "第 6 章 · 界面",
+      "title": "最小 harness",
+      "solves": "同一个会话接到不同入口。",
+      "pi": "modes/、packages/tui",
+      "told": false
+    },
     "ui": {
       "chapters": [],
-      "where": "第 6、7 章 · 界面",
-      "title": "两种界面",
+      "where": "第 7 章 · 界面",
+      "title": "两种界面：交互式终端与 JSON 事件流",
       "solves": "同一个会话接到不同入口。",
       "pi": "modes/、packages/tui",
       "told": false
