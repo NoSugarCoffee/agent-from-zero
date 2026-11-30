@@ -1,0 +1,29 @@
+{{define "base" -}}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{template "title" .}}</title>
+{{/* LXGW WenKai sliced by unicode-range: a page downloads only the slices for the characters it shows. Version pinned. */ -}}
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-bold.css">
+<link rel="stylesheet" href="{{.Root}}static/site.css">
+</head>
+<body>
+<a class="skip" href="#text">跳到正文</a>
+<header class="bar">
+  <span class="name">agent-from-zero</span>
+  {{template "top" .}}
+</header>
+{{template "content" .}}
+<footer class="foot">
+  <span class="hand">agent-from-zero</span>
+  <span>参照实现 <a href="https://github.com/earendil-works/pi">pi</a> v1.7.0</span>
+  <a href="https://github.com/NoSugarCoffee/agent-from-zero">GitHub</a>
+  <a href="https://nosugarcoffee.github.io/">作者</a>
+</footer>
+</body>
+</html>
+{{end}}

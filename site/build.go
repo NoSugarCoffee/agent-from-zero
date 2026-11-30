@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -16,7 +17,7 @@ import (
 //go:embed static templates
 var assets embed.FS
 
-var chapterTemplate = template.Must(template.ParseFS(assets, "templates/chapter.tmpl"))
+var chapterTemplate = template.Must(template.ParseFS(assets, "templates/base.tmpl", "templates/chapter.tmpl"))
 
 // assetDirs are the directories next to a README that the chapter page links to.
 var assetDirs = []string{"illustration", "diagram"}
@@ -25,6 +26,14 @@ var assetDirs = []string{"illustration", "diagram"}
 func Build(chaptersDir, outDir string) error {
 	chapters, err := LoadChapters(chaptersDir)
 	if err != nil {
+		return err
+	}
+	// The map data sits beside the generator, one level above the chapters.
+	siteMap, err := LoadMap(filepath.Join(chaptersDir, "..", mapFile))
+	if err != nil {
+		return err
+	}
+	if err := siteMap.Check(chapters); err != nil {
 		return err
 	}
 	if err := checkOutDirIsSafeToClear(chaptersDir, outDir); err != nil {
@@ -39,8 +48,8 @@ func Build(chaptersDir, outDir string) error {
 	if err := copyFS(assets, "static", filepath.Join(outDir, "static")); err != nil {
 		return err
 	}
-	for _, chapter := range chapters {
-		if err := writeChapter(chaptersDir, outDir, chapter); err != nil {
+	for i := range chapters {
+		if err := writeChapter(chaptersDir, outDir, newChapterPage(siteMap, chapters, i)); err != nil {
 			return err
 		}
 	}
@@ -70,20 +79,21 @@ func isWithin(path, dir string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func writeChapter(chaptersDir, outDir string, chapter Chapter) error {
+func writeChapter(chaptersDir, outDir string, page chapterPage) error {
+	chapter := page.Chapter
 	pageDir := filepath.Join(outDir, chapter.Dir)
 	if err := os.MkdirAll(pageDir, 0o755); err != nil {
 		return fmt.Errorf("create %s: %w", pageDir, err)
 	}
-	page, err := os.Create(filepath.Join(pageDir, "index.html"))
+	file, err := os.Create(filepath.Join(pageDir, "index.html"))
 	if err != nil {
 		return fmt.Errorf("create page for %s: %w", chapter.Dir, err)
 	}
-	if err := chapterTemplate.Execute(page, chapter); err != nil {
-		page.Close()
+	if err := chapterTemplate.ExecuteTemplate(file, "base", page); err != nil {
+		file.Close()
 		return fmt.Errorf("render page for %s: %w", chapter.Dir, err)
 	}
-	if err := page.Close(); err != nil {
+	if err := file.Close(); err != nil {
 		return fmt.Errorf("write page for %s: %w", chapter.Dir, err)
 	}
 	for _, name := range assetDirs {
@@ -118,4 +128,81 @@ func copyFS(source fs.FS, root, dest string) error {
 		}
 		return os.WriteFile(target, data, 0o644)
 	})
+}
+
+// chapterPage is everything chapter.tmpl places around one chapter's body.
+type chapterPage struct {
+	// Root leads from this page back to the site root, so every address stays relative.
+	Root        string
+	Chapter     Chapter
+	Prev, Next  *Chapter
+	NextPlanned *PlannedChapter // the first planned chapter, when this is the last written one
+	Chapters    []Chapter
+	Planned     []PlannedChapter // planned chapters not written yet
+	MiniMap     []miniLayer
+	Here        []hereLayer // the layers and blocks this chapter writes
+}
+
+type miniLayer struct {
+	Name  string
+	Cells []miniCell
+}
+
+// miniCell is one block of the mini map. State is its CSS class:
+// "now" (this chapter writes it), "done", "todo" or "told".
+type miniCell struct {
+	Name, State string
+}
+
+type hereLayer struct {
+	Layer  string
+	Blocks []string
+}
+
+func newChapterPage(siteMap Map, chapters []Chapter, index int) chapterPage {
+	page := chapterPage{Root: "../", Chapter: chapters[index], Chapters: chapters}
+	if index > 0 {
+		page.Prev = &chapters[index-1]
+	}
+	if index+1 < len(chapters) {
+		page.Next = &chapters[index+1]
+	}
+	written := map[string]bool{}
+	for _, chapter := range chapters {
+		written[chapter.Label] = true
+	}
+	for _, planned := range siteMap.Planned {
+		// A planned chapter stays in map.json after it is written; the directory wins.
+		if !written[planned.Label] {
+			page.Planned = append(page.Planned, planned)
+		}
+	}
+	if page.Next == nil && len(page.Planned) > 0 {
+		page.NextPlanned = &page.Planned[0]
+	}
+
+	keyWritten := siteMap.Written(chapters)
+	for _, layer := range siteMap.Layers {
+		mini := miniLayer{Name: layer.Name}
+		var here []string
+		for _, block := range layer.Blocks {
+			entry := siteMap.Entries[block.Key]
+			state := "todo"
+			switch {
+			case slices.Contains(entry.Chapters, page.Chapter.Dir):
+				state = "now"
+				here = append(here, block.Name)
+			case keyWritten[block.Key]:
+				state = "done"
+			case entry.Told:
+				state = "told"
+			}
+			mini.Cells = append(mini.Cells, miniCell{Name: block.Name, State: state})
+		}
+		page.MiniMap = append(page.MiniMap, mini)
+		if len(here) > 0 {
+			page.Here = append(page.Here, hereLayer{Layer: layer.Name, Blocks: here})
+		}
+	}
+	return page
 }

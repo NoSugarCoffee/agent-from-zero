@@ -1,0 +1,175 @@
+{
+  "layers": [
+    {
+      "name": "界面",
+      "note": "用户碰得到的",
+      "blocks": [
+        { "name": "一次性输出", "key": "ui" },
+        { "name": "JSON 事件流", "key": "ui" },
+        { "name": "交互式终端", "key": "ui" },
+        { "name": "RPC · SDK", "key": "end" }
+      ]
+    },
+    {
+      "name": "Harness",
+      "note": "让它真正能用",
+      "blocks": [
+        { "name": "上下文组装", "key": "ctx" },
+        { "name": "内置工具", "key": "ctx" },
+        { "name": "会话持久化", "key": "session" },
+        { "name": "扩展机制", "key": "ext" },
+        { "name": "执行环境与安全", "key": "sandbox" },
+        { "name": "上下文压缩", "key": "compact" },
+        { "name": "出错与重试", "key": "retry" },
+        { "name": "技能与模板", "key": "skills" },
+        { "name": "外部工具接入", "key": "end" },
+        { "name": "多 agent", "key": "end" }
+      ]
+    },
+    {
+      "name": "Agent 核心",
+      "note": "那个循环",
+      "blocks": [
+        { "name": "工具调用与校验", "key": "tools" },
+        { "name": "循环", "key": "loop" },
+        { "name": "事件", "key": "loop" },
+        { "name": "中断", "key": "agent" },
+        { "name": "消息排队", "key": "agent" }
+      ]
+    },
+    {
+      "name": "模型层",
+      "note": "各家接口变成一种",
+      "blocks": [
+        { "name": "统一消息格式", "key": "messages" },
+        { "name": "流式事件", "key": "messages" },
+        { "name": "provider 适配", "key": "real" }
+      ]
+    }
+  ],
+  "entries": {
+    "messages": {
+      "chapters": ["01-messages"],
+      "where": "第 1 章 · 模型层",
+      "title": "消息、流式事件和假模型",
+      "solves": "模型的回答是一小段一小段到的。把它拆成一串事件来读，再写一个照台词回答、不联网的假模型。",
+      "pi": "packages/ai",
+      "told": false
+    },
+    "real": {
+      "chapters": ["02-real-model"],
+      "where": "第 2 章 · 模型层",
+      "title": "接上真模型",
+      "solves": "不同厂商的接口统一成一种消息和事件。解析 SSE，把分片到达的工具参数拼回来。",
+      "pi": "packages/ai",
+      "told": false
+    },
+    "tools": {
+      "chapters": ["03-tools"],
+      "where": "第 3 章 · Agent 核心",
+      "title": "工具：定义、校验、执行",
+      "solves": "模型给的参数不可信，先校验再执行。每一种失败都变成交还给模型的工具结果。",
+      "pi": "packages/agent/src/types.ts、packages/schema",
+      "told": false
+    },
+    "loop": {
+      "chapters": ["04-agent-loop"],
+      "where": "第 4 章 · Agent 核心",
+      "title": "Agent 循环",
+      "solves": "请求模型、执行工具、送回结果，直到结束。每一步发一个事件。",
+      "pi": "packages/agent/src/agent-loop.ts",
+      "told": false
+    },
+    "agent": {
+      "chapters": ["05-agent"],
+      "where": "第 5 章 · Agent 核心",
+      "title": "有状态的 Agent",
+      "solves": "运行中打断、插话、排后续消息。",
+      "pi": "packages/agent/src/agent.ts",
+      "told": false
+    },
+    "ctx": {
+      "chapters": [],
+      "where": "第 6 章 · Harness",
+      "title": "最小 harness",
+      "solves": "系统提示词、项目说明文件、读写改文件和执行命令。",
+      "pi": "core/system-prompt.ts、core/resource-loader.ts、core/tools/",
+      "told": false
+    },
+    "ui": {
+      "chapters": [],
+      "where": "第 6、7 章 · 界面",
+      "title": "两种界面",
+      "solves": "同一个会话接到不同入口。",
+      "pi": "modes/、packages/tui",
+      "told": false
+    },
+    "session": {
+      "chapters": [],
+      "where": "第 8 章 · Harness",
+      "title": "会话持久化",
+      "solves": "对话存盘、恢复、分支。",
+      "pi": "core/session-manager.ts",
+      "told": false
+    },
+    "ext": {
+      "chapters": [],
+      "where": "第 9 章 · Harness",
+      "title": "钩子与扩展",
+      "solves": "不改核心就能加工具、拦截调用。",
+      "pi": "core/extensions/",
+      "told": false
+    },
+    "sandbox": {
+      "chapters": [],
+      "where": "第 10 章 · Harness",
+      "title": "执行环境与权限",
+      "solves": "模型生成的命令不可信：沙箱、权限确认。",
+      "pi": "docs/security.md、docs/containerization.md",
+      "told": false
+    },
+    "compact": {
+      "chapters": [],
+      "where": "第 11 章 · Harness",
+      "title": "上下文压缩",
+      "solves": "对话超出窗口时摘要旧内容。",
+      "pi": "core/compaction/",
+      "told": false
+    },
+    "retry": {
+      "chapters": [],
+      "where": "第 12 章 · Harness",
+      "title": "出错与重试",
+      "solves": "限流、断流、输出被截断。",
+      "pi": "core/agent-session.ts",
+      "told": false
+    },
+    "skills": {
+      "chapters": [],
+      "where": "第 13 章 · Harness",
+      "title": "技能与提示词模板",
+      "solves": "说明按需加载，不占上下文。",
+      "pi": "core/skills.ts、core/prompt-templates.ts",
+      "told": false
+    },
+    "end": {
+      "chapters": [],
+      "where": "终章 · 只讲不写",
+      "title": "地图上没写代码的部分",
+      "solves": "接别人写好的工具（MCP）、子 agent 和后台任务。",
+      "pi": "packages/mcp、packages/durable",
+      "told": true
+    }
+  },
+  "planned": [
+    { "label": "第 6 章", "title": "最小 harness" },
+    { "label": "第 7 章", "title": "两种界面：交互式终端与 JSON 事件流" },
+    { "label": "第 8 章", "title": "会话持久化" },
+    { "label": "第 9 章", "title": "钩子与扩展" },
+    { "label": "第 10 章", "title": "执行环境与权限" },
+    { "label": "第 11 章", "title": "上下文压缩" },
+    { "label": "第 12 章", "title": "出错与重试" },
+    { "label": "第 13 章", "title": "技能与提示词模板" },
+    { "label": "终章", "title": "地图上没写代码的部分" }
+  ]
+}

@@ -206,3 +206,146 @@ func TestBuildRefusesToClearTheChapters(t *testing.T) {
 		t.Fatalf("chapters were damaged: %v", err)
 	}
 }
+
+func loadRealMap(t *testing.T) (Map, []Chapter) {
+	t.Helper()
+	siteMap, err := LoadMap("map.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chapters, err := LoadChapters(chaptersDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return siteMap, chapters
+}
+
+func TestMapCoversEveryWrittenChapter(t *testing.T) {
+	siteMap, chapters := loadRealMap(t)
+	if err := siteMap.Check(chapters); err != nil {
+		t.Fatalf("real map data must pass: %v", err)
+	}
+	withNew := append(append([]Chapter{}, chapters...), Chapter{Dir: "06-x", Label: "第 6 章", Title: "x"})
+	err := siteMap.Check(withNew)
+	if err == nil {
+		t.Fatal("a written chapter that no map entry points at must be an error")
+	}
+	for _, want := range []string{"06-x", "site/map.json"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not mention %q", err, want)
+		}
+	}
+}
+
+func TestMapEntriesPointAtKnownChapters(t *testing.T) {
+	siteMap, chapters := loadRealMap(t)
+	exists := map[string]bool{}
+	for _, chapter := range chapters {
+		exists[chapter.Dir] = true
+	}
+	for key, entry := range siteMap.Entries {
+		written := 0
+		for _, dir := range entry.Chapters {
+			if exists[dir] {
+				written++
+			}
+		}
+		if written > 0 && written != len(entry.Chapters) {
+			t.Errorf("entry %q lists %v; some exist and some do not", key, entry.Chapters)
+		}
+	}
+	for _, layer := range siteMap.Layers {
+		for _, block := range layer.Blocks {
+			if _, ok := siteMap.Entries[block.Key]; !ok {
+				t.Errorf("block %q in layer %q has key %q with no entry", block.Name, layer.Name, block.Key)
+			}
+		}
+	}
+	written := siteMap.Written(chapters)
+	if !written["loop"] || written["ctx"] || written["end"] {
+		t.Errorf("unexpected written keys: %v", written)
+	}
+}
+
+func readPage(t *testing.T, out, dir string) string {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join(out, dir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(content)
+}
+
+// between returns the part of page from the first start up to the following end.
+func between(t *testing.T, page, start, end string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(page, start)
+	if !ok {
+		t.Fatalf("page has no %q", start)
+	}
+	part, _, ok := strings.Cut(rest, end)
+	if !ok {
+		t.Fatalf("page has no %q after %q", end, start)
+	}
+	return part
+}
+
+var linkedPlanned = regexp.MustCompile(`<a[^>]*>[^<]*第 6 章`)
+var sectionLink = regexp.MustCompile(`href="#(s-\d+)"`)
+
+func TestChapterPageHasNavigation(t *testing.T) {
+	out := buildSite(t)
+	page := readPage(t, out, "02-real-model")
+
+	pager := between(t, page, `<nav class="pager"`, `</nav>`)
+	for _, want := range []string{`rel="prev" href="../01-messages/"`, `rel="next" href="../03-tools/"`} {
+		if !strings.Contains(pager, want) {
+			t.Errorf("pager lacks %q:\n%s", want, pager)
+		}
+	}
+
+	sidebar := between(t, page, `<nav class="chapters-nav"`, `</nav>`)
+	for _, dir := range []string{"00-map", "01-messages", "02-real-model", "03-tools", "04-agent-loop", "05-agent"} {
+		if !strings.Contains(sidebar, `href="../`+dir+`/"`) {
+			t.Errorf("sidebar has no link to %s", dir)
+		}
+	}
+	if !strings.Contains(sidebar, "第 6 章") || linkedPlanned.MatchString(sidebar) {
+		t.Errorf("sidebar must list 第 6 章 as plain text:\n%s", sidebar)
+	}
+
+	footer := between(t, page, `<footer`, `</footer>`)
+	for _, want := range []string{"https://github.com/NoSugarCoffee/agent-from-zero", "https://github.com/earendil-works/pi", "https://nosugarcoffee.github.io/"} {
+		if !strings.Contains(footer, `href="`+want) {
+			t.Errorf("footer has no link to %s", want)
+		}
+	}
+
+	toc := between(t, page, `<nav class="sections"`, `</nav>`)
+	ids := sectionLink.FindAllStringSubmatch(toc, -1)
+	if len(ids) == 0 {
+		t.Fatal("section list is empty")
+	}
+	for _, id := range ids {
+		if !strings.Contains(page, `id="`+id[1]+`"`) {
+			t.Errorf("section list links #%s but no element has that id", id[1])
+		}
+	}
+}
+
+var miniBlock = regexp.MustCompile(`<li class="cell[^"]*"( aria-current="true")?[^>]*>([^<]+)</li>`)
+
+func TestChapterPageMarksItsBlocksOnTheMiniMap(t *testing.T) {
+	out := buildSite(t)
+	mini := between(t, readPage(t, out, "04-agent-loop"), `<div class="minimap"`, `</div>`)
+	blocks := miniBlock.FindAllStringSubmatch(mini, -1)
+	if len(blocks) == 0 {
+		t.Fatalf("mini map has no blocks:\n%s", mini)
+	}
+	for _, block := range blocks {
+		current, name := block[1] != "", block[2]
+		if want := name == "循环" || name == "事件"; current != want {
+			t.Errorf("block %q: current=%v, want %v", name, current, want)
+		}
+	}
+}
