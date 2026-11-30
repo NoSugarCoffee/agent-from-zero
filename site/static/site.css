@@ -1,0 +1,4 @@
+body { margin: 0; color: #1a1a1a; background: #ffffff; font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", system-ui, sans-serif; line-height: 1.7; }
+main { max-width: 46rem; margin: 0 auto; padding: 1rem; }
+img { max-width: 100%; }
+pre { overflow-x: auto; background: #ececea; padding: 0.75rem; }
