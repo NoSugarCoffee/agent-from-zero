@@ -19,9 +19,13 @@
 <a class="skip" href="#text">跳到正文</a>
 <header class="bar">
   <a class="name" href="{{or .Root "./"}}">agent-from-zero</a>
-  <form class="search" role="search" data-root="{{.Root}}" onsubmit="return false">
-    <input id="search-input" type="search" name="q" placeholder="搜索全部章节" aria-label="搜索全部章节" autocomplete="off" spellcheck="false" aria-controls="search-results" aria-expanded="false">
-    <ol id="search-results" class="results" hidden></ol>
+  {{- /* Hidden until search.js runs, so a visitor without scripts sees no dead control. */}}
+  <form class="search" role="search" data-root="{{.Root}}" onsubmit="return false" hidden>
+    <input id="search-input" type="search" name="q" placeholder="搜索全部章节" aria-label="搜索全部章节" autocomplete="off" spellcheck="false">
+    <div class="results" hidden>
+      <ol class="hits"></ol>
+      <p class="status" role="status"></p>
+    </div>
   </form>
   {{template "top" .}}
 </header>

@@ -6,10 +6,13 @@
   var form = document.querySelector("form.search");
   if (!form) return;
   var input = form.querySelector("input");
-  var list = form.querySelector(".results");
+  var panel = form.querySelector(".results");
+  var list = panel.querySelector(".hits");
+  var status = panel.querySelector(".status");
   var root = form.dataset.root;
   var index = null; // null until fetched; an Error if the fetch failed
   var loading = null;
+  form.hidden = false;
 
   function load() {
     if (!loading) {
@@ -34,7 +37,7 @@
   function find(query) {
     var needle = query.toLowerCase();
     var hits = [];
-    for (var i = 0; i < index.length && hits.length < MAX_RESULTS; i++) {
+    for (var i = 0; i < index.length && hits.length <= MAX_RESULTS; i++) {
       var item = index[i];
       var at = item.text.indexOf(needle);
       if (at >= 0) hits.push({ entry: item.entry, at: at, length: needle.length });
@@ -63,13 +66,6 @@
     return span;
   }
 
-  function message(text) {
-    var item = document.createElement("li");
-    item.className = "note";
-    item.textContent = text;
-    return item;
-  }
-
   function result(hit) {
     var item = document.createElement("li");
     var link = document.createElement("a");
@@ -82,15 +78,15 @@
     return item;
   }
 
-  function open(items) {
+  // Shows the hit links and, below them, one status line (empty when there is nothing to say).
+  function open(items, note) {
     list.replaceChildren.apply(list, items);
-    list.hidden = false;
-    input.setAttribute("aria-expanded", "true");
+    status.textContent = note;
+    panel.hidden = false;
   }
 
   function close() {
-    list.hidden = true;
-    input.setAttribute("aria-expanded", "false");
+    panel.hidden = true;
   }
 
   function links() {
@@ -98,12 +94,13 @@
   }
 
   function render() {
+    if (index instanceof Error) return open([], "搜索现在用不了：索引没有加载成功。");
     var query = input.value.trim();
     if (!query) return close();
-    if (index === null) return open([message("正在加载索引…")]);
-    if (index instanceof Error) return open([message("索引没有加载成功，刷新页面再试。")]);
+    if (index === null) return open([], "正在加载索引…");
     var hits = find(query);
-    open(hits.length ? hits.map(result) : [message("没有找到")]);
+    if (!hits.length) return open([], "没有找到");
+    open(hits.slice(0, MAX_RESULTS).map(result), hits.length > MAX_RESULTS ? "还有更多，只列了前 " + MAX_RESULTS + " 条。" : "");
   }
 
   // Arrow keys walk input -> result 1 -> ... -> last result; ArrowUp from the first result returns to the input.
@@ -121,12 +118,14 @@
   input.addEventListener("input", render);
   form.addEventListener("keydown", function (event) {
     if (event.key === "Escape") {
-      if (list.hidden) return;
+      if (panel.hidden) return;
+      // type=search would otherwise clear the field on Escape; the query stays.
+      event.preventDefault();
       close();
       input.focus();
     } else if (event.key === "ArrowDown") {
       event.preventDefault();
-      if (list.hidden) render();
+      if (panel.hidden) render();
       else move(1);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
@@ -136,6 +135,8 @@
       if (first) first.click();
     }
   });
+  // A result inside the current page is a same-document jump, which would leave the list open over the target.
+  list.addEventListener("click", close);
   // Clicking elsewhere closes the list; a click inside the form (a result) keeps it.
   document.addEventListener("click", function (event) {
     if (!form.contains(event.target)) close();

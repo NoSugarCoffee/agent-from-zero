@@ -618,6 +618,11 @@ func TestEveryPageHasTheSearchBox(t *testing.T) {
 		if !strings.Contains(page, `role="search"`) || !strings.Contains(page, "static/search.js") {
 			t.Errorf("%s page lacks the search form or its script", name)
 		}
+		// search.js un-hides the form; without scripts the box would be dead.
+		form := between(t, page, `<form class="search"`, ">")
+		if !strings.Contains(form, " hidden") {
+			t.Errorf("%s page: the search form must start hidden, got %s", name, form)
+		}
 	}
 }
 
