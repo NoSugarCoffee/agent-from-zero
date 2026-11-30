@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 )
 
@@ -27,7 +26,7 @@ type Chapter struct {
 
 var titleLine = regexp.MustCompile(`^# (序章|第 \d+ 章)[：:\s]+(.+?)\s*$`)
 
-// LoadChapters reads every chapters/<dir>/README.md, ordered by directory name.
+// LoadChapters reads every chapters/<dir>/README.md, ordered by directory name (os.ReadDir sorts).
 func LoadChapters(chaptersDir string) ([]Chapter, error) {
 	entries, err := os.ReadDir(chaptersDir)
 	if err != nil {
@@ -57,7 +56,6 @@ func LoadChapters(chaptersDir string) ([]Chapter, error) {
 		}
 		chapters = append(chapters, Chapter{Dir: entry.Name(), Label: label, Title: title, HTML: body, Sections: sections})
 	}
-	sort.Slice(chapters, func(i, j int) bool { return chapters[i].Dir < chapters[j].Dir })
 	return chapters, nil
 }
 

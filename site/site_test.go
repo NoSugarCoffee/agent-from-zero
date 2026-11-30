@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -55,12 +56,15 @@ func TestBuildWritesOnePagePerChapter(t *testing.T) {
 			}
 		}
 	}
-	filepath.WalkDir(out, func(path string, entry os.DirEntry, err error) error {
+	err = filepath.WalkDir(out, func(path string, entry os.DirEntry, err error) error {
 		if err == nil && strings.HasSuffix(path, ".go") {
 			t.Errorf("Go source leaked into the site: %s", path)
 		}
-		return nil
+		return err
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 var localReference = regexp.MustCompile(`(?:href|src)="([^"]*)"`)
@@ -85,6 +89,12 @@ func TestLocalLinksResolve(t *testing.T) {
 				continue
 			}
 			address, _, _ = strings.Cut(address, "#")
+			decoded, err := url.PathUnescape(address)
+			if err != nil {
+				t.Errorf("%s: %q is not a valid address: %v", page, match[1], err)
+				continue
+			}
+			address = decoded
 			target := filepath.Join(filepath.Dir(page), filepath.FromSlash(address))
 			if info, err := os.Stat(target); err == nil && info.IsDir() {
 				target = filepath.Join(target, "index.html")
@@ -107,6 +117,12 @@ func TestRenderKeepsWhatTheChaptersUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := string(html)
+	if strings.Count(body, `class="chroma"`) != 2 {
+		t.Errorf("go and diff blocks should both be highlighted with chroma classes:\n%s", body)
+	}
+	if !strings.Contains(body, "<pre><code class=\"language-demo\">hello\n</code></pre>") {
+		t.Errorf("demo block should stay a plain code block with its text:\n%s", body)
+	}
 	for _, want := range []string{"<table>", "<pre", "<code", `src="illustration/a.png"`, `href="../01-messages/"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rendered HTML lacks %q:\n%s", want, body)
@@ -173,5 +189,20 @@ func TestChapterLabelAndTitle(t *testing.T) {
 	}
 	if _, _, err := ParseTitle([]byte("# 没有标签\n")); err == nil {
 		t.Error("a heading without a label must be an error")
+	}
+}
+
+func TestBuildRefusesToClearTheChapters(t *testing.T) {
+	abs, err := filepath.Abs(chaptersDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, out := range []string{chaptersDir, filepath.Join(chaptersDir, "01-messages", "build"), filepath.Dir(abs)} {
+		if err := Build(chaptersDir, out); err == nil {
+			t.Errorf("Build with out=%s must fail", out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(chaptersDir, "01-messages", "README.md")); err != nil {
+		t.Fatalf("chapters were damaged: %v", err)
 	}
 }

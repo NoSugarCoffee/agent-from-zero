@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Embedded so the generator works from any working directory.
@@ -26,6 +27,9 @@ func Build(chaptersDir, outDir string) error {
 	if err != nil {
 		return err
 	}
+	if err := checkOutDirIsSafeToClear(chaptersDir, outDir); err != nil {
+		return err
+	}
 	if err := os.RemoveAll(outDir); err != nil {
 		return fmt.Errorf("clear %s: %w", outDir, err)
 	}
@@ -41,6 +45,29 @@ func Build(chaptersDir, outDir string) error {
 		}
 	}
 	return nil
+}
+
+// checkOutDirIsSafeToClear refuses an outDir that is, contains or lies inside the
+// chapters directory, because Build deletes outDir before writing.
+func checkOutDirIsSafeToClear(chaptersDir, outDir string) error {
+	chapters, err := filepath.Abs(chaptersDir)
+	if err != nil {
+		return fmt.Errorf("resolve %s: %w", chaptersDir, err)
+	}
+	out, err := filepath.Abs(outDir)
+	if err != nil {
+		return fmt.Errorf("resolve %s: %w", outDir, err)
+	}
+	if isWithin(out, chapters) || isWithin(chapters, out) {
+		return fmt.Errorf("output directory %s overlaps chapters directory %s and would be deleted before the build; choose an output directory outside the chapters", out, chapters)
+	}
+	return nil
+}
+
+// isWithin reports whether path equals dir or lies below it.
+func isWithin(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func writeChapter(chaptersDir, outDir string, chapter Chapter) error {

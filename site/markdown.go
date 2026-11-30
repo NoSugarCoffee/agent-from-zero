@@ -41,17 +41,17 @@ func Render(source []byte) (template.HTML, []Section, error) {
 	}
 
 	var sections []Section
-	var text strings.Builder
+	var body strings.Builder
 	flush := func() {
 		if len(sections) > 0 {
-			sections[len(sections)-1].Text = strings.TrimSpace(text.String())
+			sections[len(sections)-1].Text = strings.TrimSpace(body.String())
 		}
-		text.Reset()
+		body.Reset()
 	}
 	for node := doc.FirstChild(); node != nil; node = node.NextSibling() {
 		heading, ok := node.(*ast.Heading)
 		if !ok || heading.Level > 3 {
-			plainText(node, source, &text)
+			plainText(node, source, &body)
 			continue
 		}
 		flush()
