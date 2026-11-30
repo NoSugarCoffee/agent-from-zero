@@ -529,3 +529,86 @@ func TestHomeHidesNothingByDefault(t *testing.T) {
 		t.Error(`the map must start with an inline script that adds the "build" class unless motion is reduced`)
 	}
 }
+
+type indexedSection struct {
+	Chapter string `json:"chapter"`
+	Label   string `json:"label"`
+	Title   string `json:"title"`
+	ID      string `json:"id"`
+	Text    string `json:"text"`
+}
+
+func readSearchIndex(t *testing.T, out string) []indexedSection {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(out, "search.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []indexedSection
+	if err := json.Unmarshal(data, &entries); err != nil {
+		t.Fatalf("search.json is not the documented shape: %v", err)
+	}
+	return entries
+}
+
+func TestSearchIndexHasEverySection(t *testing.T) {
+	out := buildSite(t)
+	chapters, err := LoadChapters(chaptersDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := 0
+	for _, chapter := range chapters {
+		want += len(chapter.Sections)
+	}
+	entries := readSearchIndex(t, out)
+	if len(entries) != want {
+		t.Fatalf("search.json has %d entries, want one per section (%d)", len(entries), want)
+	}
+	pages := map[string]string{}
+	for _, entry := range entries {
+		page, ok := pages[entry.Chapter]
+		if !ok {
+			page = readPage(t, out, entry.Chapter)
+			pages[entry.Chapter] = page
+		}
+		if !strings.Contains(page, `id="`+entry.ID+`"`) {
+			t.Errorf("chapter %s has no element with id %q (section %q)", entry.Chapter, entry.ID, entry.Title)
+		}
+		if entry.Label == "" || entry.Title == "" {
+			t.Errorf("entry %s#%s lacks label or title: %+v", entry.Chapter, entry.ID, entry)
+		}
+	}
+}
+
+func TestSearchIndexFindsChineseWords(t *testing.T) {
+	entries := readSearchIndex(t, buildSite(t))
+	// Code in a section may legitimately hold "<nil>" or "<T>", so only markup the renderer emits counts.
+	tag := regexp.MustCompile(`</?(p|pre|code|span|div|a|em|strong|ul|ol|li|table|tr|td|th|img|h[1-6])[\s>/]`)
+	found := false
+	for _, entry := range entries {
+		if tag.MatchString(entry.Text) {
+			t.Errorf("%s#%s text contains an HTML tag: %q", entry.Chapter, entry.ID, tag.FindString(entry.Text))
+		}
+		if entry.Chapter == "01-messages" && strings.Contains(entry.Text, "喊停") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("no entry of 01-messages contains 喊停")
+	}
+}
+
+func TestEveryPageHasTheSearchBox(t *testing.T) {
+	out := buildSite(t)
+	home := readPage(t, out, ".")
+	chapter := readPage(t, out, "01-messages")
+	if !strings.Contains(home, `data-root=""`) || !strings.Contains(chapter, `data-root="../"`) {
+		t.Error("search box must carry the page's root in data-root (empty on the homepage, ../ on a chapter)")
+	}
+	for name, page := range map[string]string{"home": home, "chapter": chapter} {
+		if !strings.Contains(page, `role="search"`) || !strings.Contains(page, "static/search.js") {
+			t.Errorf("%s page lacks the search form or its script", name)
+		}
+	}
+}

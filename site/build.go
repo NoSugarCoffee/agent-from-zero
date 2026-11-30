@@ -58,6 +58,9 @@ func Build(chaptersDir, outDir string) error {
 	if err := writePage(filepath.Join(outDir, "index.html"), homeTemplate, newHomePage(siteMap, chapters, openers)); err != nil {
 		return fmt.Errorf("homepage: %w", err)
 	}
+	if err := writeSearchIndex(filepath.Join(outDir, searchFile), chapters); err != nil {
+		return err
+	}
 	for i := range chapters {
 		if err := writeChapter(chaptersDir, outDir, newChapterPage(siteMap, chapters, i)); err != nil {
 			return err

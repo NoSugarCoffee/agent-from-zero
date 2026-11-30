@@ -96,3 +96,7 @@ main h1, main h2 { margin: 0; }
   /* site.css gives the name its own row on a chapter page; here the three links fit beside it. */
   .bar .name { flex-basis: auto; }
 }
+
+/* The search box sits at the right end of this bar, so its list opens leftwards to stay on screen. */
+.results { left: auto; right: 0; }
+@media (max-width: 900px) { .results { left: 0; right: auto; } }

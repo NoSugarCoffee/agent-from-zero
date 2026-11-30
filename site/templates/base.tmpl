@@ -10,12 +10,17 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-bold.css">
 <link rel="stylesheet" href="{{.Root}}static/site.css">
+<script src="{{.Root}}static/search.js" defer></script>
 {{- block "head" .}}{{end}}
 </head>
 <body>
 <a class="skip" href="#text">跳到正文</a>
 <header class="bar">
   <a class="name" href="{{or .Root "./"}}">agent-from-zero</a>
+  <form class="search" role="search" data-root="{{.Root}}" onsubmit="return false">
+    <input id="search-input" type="search" name="q" placeholder="搜索全部章节" aria-label="搜索全部章节" autocomplete="off" spellcheck="false" aria-controls="search-results" aria-expanded="false">
+    <ol id="search-results" class="results" hidden></ol>
+  </form>
   {{template "top" .}}
 </header>
 {{template "content" .}}
