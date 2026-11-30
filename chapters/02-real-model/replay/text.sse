@@ -1,0 +1,14 @@
+data: {"id":"chatcmpl-text","object":"chat.completion.chunk","created":1700000000,"model":"replay-model","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-text","object":"chat.completion.chunk","created":1700000000,"model":"replay-model","choices":[{"index":0,"delta":{"content":"你好"},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-text","object":"chat.completion.chunk","created":1700000000,"model":"replay-model","choices":[{"index":0,"delta":{"content":"，我是"},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-text","object":"chat.completion.chunk","created":1700000000,"model":"replay-model","choices":[{"index":0,"delta":{"content":"一个编程助手。"},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-text","object":"chat.completion.chunk","created":1700000000,"model":"replay-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":null}
+
+data: {"id":"chatcmpl-text","object":"chat.completion.chunk","created":1700000000,"model":"replay-model","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":9,"total_tokens":21}}
+
+data: [DONE]
+
