@@ -52,6 +52,10 @@ func Build(chaptersDir, outDir, base string) error {
 	if err != nil {
 		return fmt.Errorf("read %s for the homepage description: %w", rootREADME, err)
 	}
+	rootDescription, err := describeChapter(rootREADME, rootSource)
+	if err != nil {
+		return err
+	}
 	openers, err := findOpeners(chaptersDir, chapters)
 	if err != nil {
 		return err
@@ -68,7 +72,7 @@ func Build(chaptersDir, outDir, base string) error {
 	if err := copyFS(assets, "static", filepath.Join(outDir, "static")); err != nil {
 		return err
 	}
-	if err := writePage(filepath.Join(outDir, "index.html"), homeTemplate, newHomePage(siteMap, chapters, openers, Describe(rootSource))); err != nil {
+	if err := writePage(filepath.Join(outDir, "index.html"), homeTemplate, newHomePage(siteMap, chapters, openers, rootDescription)); err != nil {
 		return fmt.Errorf("homepage: %w", err)
 	}
 	// The 404 page is shown at any depth, so it is the one page whose addresses are absolute.
