@@ -89,8 +89,8 @@ func (m Map) Written(chapters []Chapter) map[string]bool {
 }
 
 // Check verifies the map data against the written chapters: every block has an
-// entry, an entry's chapters are either all written or none are, and every
-// written chapter except the prologue is on the map.
+// entry, an entry's chapters are either all written or none are, every summary
+// belongs to a written chapter, and every written chapter except the prologue is on the map.
 func (m Map) Check(chapters []Chapter) error {
 	var problems []string
 	for _, layer := range m.Layers {
@@ -115,6 +115,11 @@ func (m Map) Check(chapters []Chapter) error {
 		// A half-written entry is almost always a misspelt directory name.
 		if len(missing) > 0 && len(missing) < len(entry.Chapters) {
 			problems = append(problems, fmt.Sprintf("entry %q lists %s, which are not chapter directories", key, strings.Join(missing, ", ")))
+		}
+	}
+	for _, dir := range slices.Sorted(maps.Keys(m.Summaries)) {
+		if !exists[dir] {
+			problems = append(problems, fmt.Sprintf("summary %q is not a chapter directory", dir))
 		}
 	}
 	for _, chapter := range chapters {

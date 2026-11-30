@@ -27,18 +27,19 @@ main h1, main h2 { margin: 0; }
 .layer > .name small { display: block; font-weight: 400; font-size: 14px; color: var(--grey); }
 .layer > .name .finished { display: block; margin-top: 6px; font-weight: 400; font-size: 14px; color: var(--red); }
 .blocks { display: flex; flex-wrap: wrap; gap: 10px 12px; padding: 18px 22px 18px 6px; align-items: center; }
-.block { font-family: var(--hand); font-size: 18.5px; line-height: 1.75; padding: 5px 15px 6px; border: 1.5px solid var(--ink); border-radius: var(--wobble); background: var(--wash);
+.block { appearance: none; margin: 0; font-weight: 400; font-family: var(--hand); font-size: 18.5px; line-height: 1.75; padding: 5px 15px 6px; border: 1.5px solid var(--ink); border-radius: var(--wobble); background: var(--wash);
   color: var(--ink); text-decoration: none; cursor: pointer; position: relative; transition: transform .3s cubic-bezier(.16,1,.3,1), background .3s; }
 .block:nth-child(odd) { border-radius: var(--wobble-2); }
 .block sup { font-family: var(--mono); font-size: 11px; font-weight: 600; margin-left: 7px; color: var(--grey); vertical-align: 3px; line-height: 0; }
 .block:hover, .block.on { background: var(--red-wash); border-color: var(--red); transform: translateY(-2px) rotate(-.8deg); }
 .block:hover sup, .block.on sup { color: var(--red); }
 .block.todo { background: transparent; border: 1.5px dashed var(--pencil); color: var(--grey); }
-.block.todo sup { color: var(--pencil); }
+.block.todo sup { color: var(--grey); }
 .block.todo:hover, .block.todo.on { background: var(--wash); border-color: var(--grey); transform: none; }
 .block.told { border-style: dotted; }
 .across { margin: 12px 0 0 6px; font-family: var(--hand); color: var(--grey); font-size: 16px; }
-.start { display: flex; align-items: center; gap: 6px; margin: 2px 0 0 8px; }
+/* Room above for her bun and the nod, so she stands clear of the bottom layer's border. */
+.start { display: flex; align-items: center; gap: 6px; margin: 16px 0 0 8px; }
 .start img { display: block; width: 84px; height: auto; }
 .start span { font-family: var(--hand); font-size: 20px; color: var(--red); }
 .start svg { width: 54px; height: 44px; overflow: visible; }

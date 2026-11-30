@@ -15,7 +15,11 @@
     return node;
   };
 
+  // The card the template rendered; hover, focus and click on one block all arrive, and the card must not flicker.
+  let shown = map.querySelector(".block.on")?.dataset.k;
   function show(key) {
+    if (key === shown) return;
+    shown = key;
     const entry = cards[key];
     const parts = [element("div", "where", entry.where), element("h2", "", entry.title)];
     if (entry.picture) {
@@ -53,18 +57,16 @@
   }
 
   blocks.forEach((block) => {
-    // Written blocks are links and focusable already; unwritten ones are reached by keyboard too.
-    if (!block.hasAttribute("href")) block.tabIndex = 0;
     block.addEventListener("mouseenter", () => take(block.dataset.k));
     block.addEventListener("focus", () => take(block.dataset.k));
     block.addEventListener("click", () => take(block.dataset.k));
   });
 
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  // The inline script in the map added .build unless the reader asked for reduced motion.
+  if (!map.classList.contains("build")) return;
 
   // The tour would make a screen reader announce a card every few seconds; it speaks again once the reader takes over.
   card.setAttribute("aria-live", "off");
-  map.classList.add("build");
   const layers = [...map.querySelectorAll(".layer")].reverse();
   layers.forEach((layer, i) => timers.push(setTimeout(() => layer.classList.add("up"), 250 + i * 380)));
   timers.push(setTimeout(() => map.querySelector(".start").classList.add("up"), 250 + layers.length * 380));

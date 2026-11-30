@@ -237,6 +237,12 @@ func TestMapCoversEveryWrittenChapter(t *testing.T) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}
 	}
+
+	misspelt := siteMap
+	misspelt.Summaries = map[string]string{"01-message": "x"}
+	if err := misspelt.Check(chapters); err == nil || !strings.Contains(err.Error(), `"01-message"`) {
+		t.Errorf("a summary for a directory that is not a chapter must be an error naming it, got %v", err)
+	}
 }
 
 func TestMapEntriesPointAtKnownChapters(t *testing.T) {
@@ -437,7 +443,7 @@ func TestHomeShowsTheWholeMapWithoutScript(t *testing.T) {
 }
 
 var layerMarkup = regexp.MustCompile(`(?s)<div class="layer([^"]*)">\s*<div class="name">([^<]+)(.*?)</div>`)
-var blockMarkup = regexp.MustCompile(`<a class="block ([^"]*)"[^>]*>([^<]+)<`)
+var blockMarkup = regexp.MustCompile(`<(?:a|button) class="block ([^"]*)"[^>]*>([^<]+)(<sup>[^<]*</sup>)?</(?:a|button)>`)
 
 func TestHomeMarksWrittenBlocks(t *testing.T) {
 	out := buildSite(t)
@@ -446,8 +452,13 @@ func TestHomeMarksWrittenBlocks(t *testing.T) {
 	written := siteMap.Written(chapters)
 
 	classes := map[string]string{}
+	marks := map[string]string{}
 	for _, match := range blockMarkup.FindAllStringSubmatch(markup, -1) {
 		classes[match[2]] = " " + match[1] + " "
+		marks[match[2]] = match[3]
+	}
+	if marks["循环"] != "<sup>4</sup>" || marks["RPC · SDK"] != "" {
+		t.Errorf("marks: 循环 shows %q, want <sup>4</sup>; RPC · SDK shows %q, want none", marks["循环"], marks["RPC · SDK"])
 	}
 	layerDone := map[string]bool{}
 	for _, layer := range siteMap.Layers {
@@ -513,11 +524,8 @@ func TestHomeHidesNothingByDefault(t *testing.T) {
 	if hidden == 0 {
 		t.Error("home.css has no starting state for the build-up motion; the test no longer sees it")
 	}
-	script, err := assets.ReadFile("static/home.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(script), `classList.add("build")`) {
-		t.Error(`home.js must add the "build" class that starts the motion`)
+	page := readPage(t, buildSite(t), ".")
+	if !regexp.MustCompile(`<div class="map" id="map">\s*<script>[^<]*prefers-reduced-motion[^<]*classList.add\("build"\)`).MatchString(page) {
+		t.Error(`the map must start with an inline script that adds the "build" class unless motion is reduced`)
 	}
 }
