@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Lets a deployment be started by hand, for example the first one after Pages is switched on.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,15 +18,17 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: site/go.mod
+          # The module lives in site/; there is no go.sum at the root.
+          cache-dependency-path: site/go.sum
       - run: make site
       - run: cd site && go test ./...
-      - if: github.event_name == 'push'
+      - if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v5
         with:
           path: site/build
 
   deploy:
-    if: github.event_name == 'push'
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     permissions:
