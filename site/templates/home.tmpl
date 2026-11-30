@@ -21,7 +21,7 @@
 
   <div class="map" id="map">
     {{- /* Hidden before first paint, so the finished map never flashes before it builds; home.js runs the rest. */}}
-    <script>if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.getElementById("map").classList.add("build");</script>
+    <script>if (!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches)) document.getElementById("map").classList.add("build");</script>
     {{- range .Layers}}
     <div class="layer{{if .Done}} done{{end}}">
       <div class="name">{{.Name}}<small>{{.Note}}</small>{{if .Done}}<span class="finished">写好了</span>{{end}}</div>

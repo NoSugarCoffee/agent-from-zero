@@ -18,15 +18,23 @@ import (
 var assets embed.FS
 
 var (
-	chapterTemplate = template.Must(template.ParseFS(assets, "templates/base.tmpl", "templates/chapter.tmpl"))
-	homeTemplate    = template.Must(template.ParseFS(assets, "templates/base.tmpl", "templates/home.tmpl"))
+	chapterTemplate  = template.Must(template.ParseFS(assets, "templates/base.tmpl", "templates/chapter.tmpl"))
+	homeTemplate     = template.Must(template.ParseFS(assets, "templates/base.tmpl", "templates/home.tmpl"))
+	notFoundTemplate = template.Must(template.ParseFS(assets, "templates/base.tmpl", "templates/notfound.tmpl"))
 )
+
+// notFoundFile is the page GitHub Pages serves for an address that does not exist.
+const notFoundFile = "404.html"
 
 // assetDirs are the directories next to a README that the chapter page links to.
 var assetDirs = []string{"illustration", "diagram"}
 
-// Build clears outDir and writes the homepage, one page per chapter plus its assets, and the static files.
-func Build(chaptersDir, outDir string) error {
+// Build clears outDir and writes the homepage, one page per chapter plus its assets, the 404 page and the static files.
+// base is the path the site is served under ("/agent-from-zero/"); only the 404 page uses it.
+func Build(chaptersDir, outDir, base string) error {
+	if !strings.HasPrefix(base, "/") || !strings.HasSuffix(base, "/") {
+		return fmt.Errorf("base %q must start and end with /, for example /agent-from-zero/ (or / for a site at the domain root)", base)
+	}
 	chapters, err := LoadChapters(chaptersDir)
 	if err != nil {
 		return err
@@ -38,6 +46,11 @@ func Build(chaptersDir, outDir string) error {
 	}
 	if err := siteMap.Check(chapters); err != nil {
 		return err
+	}
+	rootREADME := filepath.Join(chaptersDir, "..", "README.md")
+	rootSource, err := os.ReadFile(rootREADME)
+	if err != nil {
+		return fmt.Errorf("read %s for the homepage description: %w", rootREADME, err)
 	}
 	openers, err := findOpeners(chaptersDir, chapters)
 	if err != nil {
@@ -55,8 +68,12 @@ func Build(chaptersDir, outDir string) error {
 	if err := copyFS(assets, "static", filepath.Join(outDir, "static")); err != nil {
 		return err
 	}
-	if err := writePage(filepath.Join(outDir, "index.html"), homeTemplate, newHomePage(siteMap, chapters, openers)); err != nil {
+	if err := writePage(filepath.Join(outDir, "index.html"), homeTemplate, newHomePage(siteMap, chapters, openers, Describe(rootSource))); err != nil {
 		return fmt.Errorf("homepage: %w", err)
+	}
+	// The 404 page is shown at any depth, so it is the one page whose addresses are absolute.
+	if err := writePage(filepath.Join(outDir, notFoundFile), notFoundTemplate, notFoundPage{Root: base, Description: "没有找到这一页。回到 agent-from-zero 的首页，从全景地图开始读。"}); err != nil {
+		return fmt.Errorf("404 page: %w", err)
 	}
 	if err := writeSearchIndex(filepath.Join(outDir, searchFile), chapters); err != nil {
 		return err
@@ -153,6 +170,7 @@ func copyFS(source fs.FS, root, dest string) error {
 
 // chapterPage is everything chapter.tmpl places around one chapter's body.
 type chapterPage struct {
+	Description string
 	// Root leads from this page back to the site root, so every address stays relative.
 	Root        string
 	Chapter     Chapter
@@ -181,7 +199,7 @@ type hereLayer struct {
 }
 
 func newChapterPage(siteMap Map, chapters []Chapter, index int) chapterPage {
-	page := chapterPage{Root: "../", Chapter: chapters[index], Chapters: chapters}
+	page := chapterPage{Root: "../", Description: chapters[index].Description, Chapter: chapters[index], Chapters: chapters}
 	if index > 0 {
 		page.Prev = &chapters[index-1]
 	}
@@ -252,6 +270,7 @@ func findOpeners(chaptersDir string, chapters []Chapter) (map[string]string, err
 // homePage is everything home.tmpl shows: the map, the first card, the data the
 // script needs for the other cards, and the chapter list.
 type homePage struct {
+	Description string
 	// Root is empty: the homepage is the site root, and base.tmpl prefixes addresses with it.
 	Root     string
 	Layers   []homeLayer
@@ -298,7 +317,12 @@ type homeData struct {
 	Tour  []string            `json:"tour"`
 }
 
-func newHomePage(siteMap Map, chapters []Chapter, openers map[string]string) homePage {
+// notFoundPage is what notfound.tmpl places; Root is the absolute site base.
+type notFoundPage struct {
+	Root, Description string
+}
+
+func newHomePage(siteMap Map, chapters []Chapter, openers map[string]string, description string) homePage {
 	written := siteMap.Written(chapters)
 	order := map[string]int{}
 	for i, chapter := range chapters {
@@ -306,10 +330,11 @@ func newHomePage(siteMap Map, chapters []Chapter, openers map[string]string) hom
 	}
 
 	page := homePage{
-		Chapters:  chapters,
-		Planned:   siteMap.Unwritten(chapters),
-		Summaries: siteMap.Summaries,
-		Data:      homeData{Cards: map[string]homeCard{}},
+		Description: description,
+		Chapters:    chapters,
+		Planned:     siteMap.Unwritten(chapters),
+		Summaries:   siteMap.Summaries,
+		Data:        homeData{Cards: map[string]homeCard{}},
 	}
 	onMap := map[string]bool{}
 	for key, entry := range siteMap.Entries {

@@ -20,8 +20,10 @@ type Section struct {
 // Chapter is one chapters/<dir>/README.md ready to be placed in a page.
 type Chapter struct {
 	Dir, Label, Title string
-	HTML              template.HTML
-	Sections          []Section
+	// Description is the first sentence of the opening paragraph, as plain text for <meta name="description">.
+	Description string
+	HTML        template.HTML
+	Sections    []Section
 }
 
 var titleLine = regexp.MustCompile(`^# (序章|第 \d+ 章)[：:\s]+(.+?)\s*$`)
@@ -54,7 +56,7 @@ func LoadChapters(chaptersDir string) ([]Chapter, error) {
 		if err != nil {
 			return nil, fmt.Errorf("render %s: %w", path, err)
 		}
-		chapters = append(chapters, Chapter{Dir: entry.Name(), Label: label, Title: title, HTML: body, Sections: sections})
+		chapters = append(chapters, Chapter{Dir: entry.Name(), Label: label, Title: title, Description: Describe(source), HTML: body, Sections: sections})
 	}
 	return chapters, nil
 }
@@ -67,4 +69,30 @@ func ParseTitle(markdown []byte) (label, title string, err error) {
 		return "", "", fmt.Errorf("first line %q is not '# 序章：<title>' or '# 第 N 章 <title>'; fix the heading", first)
 	}
 	return match[1], match[2], nil
+}
+
+var (
+	markdownLink = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	markdownMark = strings.NewReplacer("`", "", "**", "")
+)
+
+// Describe returns the first sentence of the first paragraph under the title line, with Markdown marks removed.
+// A paragraph without a full stop is returned whole.
+func Describe(markdown []byte) string {
+	_, rest, _ := strings.Cut(string(markdown), "\n")
+	var lines []string
+	for _, line := range strings.Split(rest, "\n") {
+		if strings.TrimSpace(line) == "" {
+			if len(lines) > 0 {
+				break
+			}
+			continue
+		}
+		lines = append(lines, strings.TrimSpace(line))
+	}
+	paragraph := markdownMark.Replace(markdownLink.ReplaceAllString(strings.Join(lines, ""), "$1"))
+	if sentence, _, found := strings.Cut(paragraph, "。"); found {
+		return sentence + "。"
+	}
+	return paragraph
 }

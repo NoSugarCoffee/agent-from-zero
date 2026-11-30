@@ -11,12 +11,15 @@ import (
 	"testing"
 )
 
-const chaptersDir = "../chapters"
+const (
+	chaptersDir = "../chapters"
+	siteBase    = "/agent-from-zero/"
+)
 
 func buildSite(t *testing.T) string {
 	t.Helper()
 	out := t.TempDir()
-	if err := Build(chaptersDir, out); err != nil {
+	if err := Build(chaptersDir, out, siteBase); err != nil {
 		t.Fatal(err)
 	}
 	return out
@@ -74,7 +77,7 @@ var localReference = regexp.MustCompile(`(?:href|src)="([^"]*)"`)
 func TestLocalLinksResolve(t *testing.T) {
 	out := buildSite(t)
 	err := filepath.WalkDir(out, func(page string, entry os.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || filepath.Ext(page) != ".html" {
+		if err != nil || entry.IsDir() || filepath.Ext(page) != ".html" || filepath.Base(page) == notFoundFile {
 			return err
 		}
 		content, err := os.ReadFile(page)
@@ -200,7 +203,7 @@ func TestBuildRefusesToClearTheChapters(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, out := range []string{chaptersDir, filepath.Join(chaptersDir, "01-messages", "build"), filepath.Dir(abs)} {
-		if err := Build(chaptersDir, out); err == nil {
+		if err := Build(chaptersDir, out, siteBase); err == nil {
 			t.Errorf("Build with out=%s must fail", out)
 		}
 	}
@@ -277,7 +280,12 @@ func TestMapEntriesPointAtKnownChapters(t *testing.T) {
 
 func readPage(t *testing.T, out, dir string) string {
 	t.Helper()
-	content, err := os.ReadFile(filepath.Join(out, dir, "index.html"))
+	return readFile(t, filepath.Join(out, dir, "index.html"))
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	content, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -609,6 +617,90 @@ func TestEveryPageHasTheSearchBox(t *testing.T) {
 	for name, page := range map[string]string{"home": home, "chapter": chapter} {
 		if !strings.Contains(page, `role="search"`) || !strings.Contains(page, "static/search.js") {
 			t.Errorf("%s page lacks the search form or its script", name)
+		}
+	}
+}
+
+func TestNotFoundPageWorksUnderASubpath(t *testing.T) {
+	out := buildSite(t)
+	page := readFile(t, filepath.Join(out, notFoundFile))
+	for _, want := range []string{
+		`href="/agent-from-zero/static/site.css"`,
+		`href="/agent-from-zero/"`,
+		`href="/agent-from-zero/static/favicon.png"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("404 page lacks %s", want)
+		}
+	}
+	for _, match := range localReference.FindAllStringSubmatch(page, -1) {
+		address := match[1]
+		if strings.Contains(address, ":") || strings.HasPrefix(address, "#") || address == "" {
+			continue
+		}
+		if !strings.HasPrefix(address, siteBase) {
+			t.Errorf("404 page address %q is not under %s; it is shown at any depth", address, siteBase)
+		}
+	}
+
+	other := t.TempDir()
+	if err := Build(chaptersDir, other, "/"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(readFile(t, filepath.Join(other, notFoundFile)), `href="/static/site.css"`) {
+		t.Error("404 page must follow the base it was built with")
+	}
+	for _, base := range []string{"", "agent-from-zero/", "/agent-from-zero"} {
+		if err := Build(chaptersDir, t.TempDir(), base); err == nil {
+			t.Errorf("base %q must be rejected: it has to start and end with /", base)
+		}
+	}
+}
+
+func TestEveryPageHasAFaviconAndADescription(t *testing.T) {
+	out := buildSite(t)
+	if _, err := os.Stat(filepath.Join(out, "static", "favicon.png")); err != nil {
+		t.Fatalf("favicon missing: %v", err)
+	}
+	descriptions := regexp.MustCompile(`<meta name="description" content="([^"]+)">`)
+	err := filepath.WalkDir(out, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || filepath.Ext(path) != ".html" {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(string(content), `rel="icon"`) {
+			t.Errorf("%s has no favicon link", path)
+		}
+		if descriptions.FindStringSubmatch(string(content)) == nil {
+			t.Errorf("%s has no description", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first := regexp.MustCompile(`name="description" content="([^"]*)"`)
+	if got := first.FindStringSubmatch(readPage(t, out, "01-messages")); got == nil || got[1] != "你在 ChatGPT 里见过回答一个字一个字往外冒。" {
+		t.Errorf("chapter 1 description: got %v", got)
+	}
+	if got := first.FindStringSubmatch(readPage(t, out, "")); got == nil || strings.ContainsAny(got[1], "`[]") || !strings.HasSuffix(got[1], "。") || strings.Count(got[1], "。") != 1 {
+		t.Errorf("home description must be one plain sentence: %v", got)
+	}
+}
+
+func TestDescriptionIsTheFirstPlainSentence(t *testing.T) {
+	cases := []struct{ source, want string }{
+		{"# 标题\n\n用 `go run` 跑，见 [pi](https://x.y/z)。后面一句。\n\n第二段。\n", "用 go run 跑，见 pi。"},
+		{"# 标题\n\n第一行\n接着第二行。尾巴。\n", "第一行接着第二行。"},
+		{"# 标题\n\n没有句号的段落\n", "没有句号的段落"},
+	}
+	for _, c := range cases {
+		if got := Describe([]byte(c.source)); got != c.want {
+			t.Errorf("Describe(%q) = %q, want %q", c.source, got, c.want)
 		}
 	}
 }

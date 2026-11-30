@@ -33,7 +33,7 @@
   </details>
   <script>
     // On a phone the chapter list starts folded; without JavaScript it stays open and readable.
-    if (matchMedia("(max-width: 900px)").matches) document.getElementById("chapters-menu").open = false;
+    if (window.matchMedia && matchMedia("(max-width: 900px)").matches) document.getElementById("chapters-menu").open = false;
   </script>
 
   <main class="text" id="text">

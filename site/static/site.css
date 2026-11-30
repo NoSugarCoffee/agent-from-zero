@@ -81,6 +81,7 @@ img { max-width: 100%; height: auto; }
 
 /* The text column. */
 .text { min-width: 0; padding: 48px 0 24px; }
+.lost { max-width: 72ch; margin: 0 auto; padding-left: var(--gutter); padding-right: var(--gutter); }
 .chapter-head { margin-bottom: 40px; }
 .chapter-head .label { margin: 0; font-family: var(--hand); font-size: 20px; color: var(--grey); }
 .chapter-head h1 { margin: 0; font-size: clamp(32px, 4.2vw, 50px); line-height: 1.2; }
