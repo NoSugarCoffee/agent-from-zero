@@ -117,6 +117,9 @@
   });
   input.addEventListener("input", render);
   form.addEventListener("keydown", function (event) {
+    // While an input method composes (pinyin), Enter commits the letters and the arrows pick a candidate;
+    // the list follows on the input event that the commit fires.
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") {
       if (panel.hidden) return;
       // type=search would otherwise clear the field on Escape; the query stays.

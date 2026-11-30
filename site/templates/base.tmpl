@@ -4,13 +4,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+{{/* Lets the stylesheet hold the search box's place before search.js un-hides it. */ -}}
+<script>document.documentElement.classList.add("js")</script>
 <title>{{template "title" .}}</title>
 <meta name="description" content="{{.Description}}">
 <link rel="icon" type="image/png" href="{{.Root}}static/favicon.png">
-{{/* LXGW WenKai sliced by unicode-range: a page downloads only the slices for the characters it shows. Version pinned. */ -}}
+{{/* LXGW WenKai sliced by unicode-range: a page downloads only the slices for the characters it shows. Version pinned.
+   Loaded as print media and switched on when it arrives, so a font host that hangs never holds up the text:
+   the page shows in the system Kai fonts and swaps when the font comes. */ -}}
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-bold.css" media="print" onload="this.media='all'">
+<noscript>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-bold.css">
+</noscript>
 <link rel="stylesheet" href="{{.Root}}static/site.css">
 <script src="{{.Root}}static/search.js" defer></script>
 {{- block "head" .}}{{end}}

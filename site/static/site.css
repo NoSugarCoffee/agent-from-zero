@@ -178,6 +178,8 @@ img { max-width: 100%; height: auto; }
 
 /* Search: a box in the top bar, and a hand-drawn list of hits under it. */
 .search { position: relative; flex: 0 1 17rem; min-width: 11rem; }
+/* With scripts on, the box keeps its place while hidden, so un-hiding it moves nothing (on a phone it is a row of its own). */
+.js .search[hidden] { display: block; visibility: hidden; }
 .search input { width: 100%; font: inherit; font-size: 15px; line-height: 1.4; padding: 6px 14px 7px; color: var(--ink); background: var(--paper);
   border: 1.5px solid var(--ink); border-radius: var(--wobble); appearance: none; }
 .search input::placeholder { color: var(--grey); }

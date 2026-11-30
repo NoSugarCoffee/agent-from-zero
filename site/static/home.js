@@ -1,8 +1,10 @@
 // The homepage's one piece of motion: the map stacks up from the bottom layer, then the
-// card walks through the written chapters until the reader points at or focuses a block.
+// card walks once through the written chapters and comes back to the first, unless the reader acts first.
 // Everything here is an addition: without it the map, its links and the first card are already in the page.
 (() => {
   const map = document.getElementById("map");
+  // Tells the inline script in the map that the build-up is in hand, so it does not reveal the map itself.
+  map.dataset.live = "1";
   const card = document.getElementById("card");
   const { cards, tour } = JSON.parse(document.getElementById("map-data").textContent);
   const blocks = [...map.querySelectorAll(".block")];
@@ -43,16 +45,18 @@
   }
 
   const timers = [];
-  let touched = false;
+  let settled = false;
   // The first contact ends the motion for good: the map jumps to its finished state so the
   // reader never waits for it, and the tour never starts again.
+  function settle() {
+    if (settled) return;
+    settled = true;
+    timers.forEach(clearTimeout);
+    map.querySelectorAll(".layer, .start").forEach((part) => part.classList.add("up"));
+    card.setAttribute("aria-live", "polite");
+  }
   function take(key) {
-    if (!touched) {
-      touched = true;
-      timers.forEach((timer) => { clearTimeout(timer); clearInterval(timer); });
-      map.querySelectorAll(".layer, .start").forEach((part) => part.classList.add("up"));
-      card.setAttribute("aria-live", "polite");
-    }
+    settle();
     show(key);
   }
 
@@ -70,9 +74,13 @@
   const layers = [...map.querySelectorAll(".layer")].reverse();
   layers.forEach((layer, i) => timers.push(setTimeout(() => layer.classList.add("up"), 250 + i * 380)));
   timers.push(setTimeout(() => map.querySelector(".start").classList.add("up"), 250 + layers.length * 380));
-  if (tour.length < 2) return;
-  let at = 0;
-  timers.push(setTimeout(() => {
-    timers.push(setInterval(() => { at = (at + 1) % tour.length; show(tour[at]); }, 2600));
-  }, 2200));
+  // Any contact with the page, not only with a block, ends the motion: a reader who scrolls or
+  // types is reading, and the card must not change under them or under the pointer.
+  ["pointerdown", "touchstart", "keydown", "scroll"].forEach((type) => window.addEventListener(type, settle, { once: true, passive: true }));
+  card.addEventListener("mouseenter", settle);
+  // Below this width the card sits in the page flow and each card has its own height, so every
+  // step would move the text the reader is on; the map still builds up, the card stays on the first chapter.
+  if (tour.length < 2 || matchMedia("(max-width: 980px)").matches) return;
+  // One pass: the second chapter to the last, then back to the first, where the reader starts.
+  [...tour.slice(1), tour[0]].forEach((key, i) => timers.push(setTimeout(() => show(key), 4800 + i * 2600)));
 })();
