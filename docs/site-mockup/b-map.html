@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-from-zero · 首页样稿</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  .hero { display: grid; grid-template-columns: minmax(0, 15fr) minmax(280px, 6fr); gap: clamp(20px, 3vw, 48px);
+    padding: 4px clamp(20px, 5vw, 64px) 56px; min-height: calc(100vh - 70px); align-items: start; align-content: start; }
+  .lead { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 15fr) minmax(280px, 6fr); gap: clamp(20px, 3vw, 48px); align-items: end; margin-bottom: 26px; }
+  .lead h1 { font-size: clamp(30px, 3.3vw, 48px); line-height: 1.2; }
+  .lead p { margin: 0 0 6px; color: var(--grey); font-size: 15.5px; }
+
+  .map { position: relative; }
+  .layer { position: relative; display: grid; grid-template-columns: 7.4em 1fr; border: 2px solid var(--ink); border-radius: var(--wobble); margin-top: -2px; background: var(--paper); }
+  .layer:nth-child(even) { border-radius: var(--wobble-2); }
+  .layer > .name { font-family: var(--hand); font-weight: 700; font-size: 21px; padding: 20px 0 20px 22px; line-height: 1.3; }
+  .layer > .name small { display: block; font-weight: 400; font-size: 14px; color: var(--grey); }
+  .blocks { display: flex; flex-wrap: wrap; gap: 10px 12px; padding: 18px 22px 18px 6px; align-items: center; }
+  .block { font-family: var(--hand); font-size: 18.5px; padding: 5px 15px 6px; border: 1.5px solid var(--ink); border-radius: var(--wobble); background: var(--wash);
+    color: var(--ink); text-decoration: none; cursor: pointer; position: relative; transition: transform .3s cubic-bezier(.16,1,.3,1), background .3s; }
+  .block:nth-child(odd) { border-radius: var(--wobble-2); }
+  .block sup { font-family: var(--mono); font-size: 11px; font-weight: 600; margin-left: 7px; color: var(--grey); vertical-align: 3px; }
+  .block:hover, .block.on { background: var(--red-wash); border-color: var(--red); transform: translateY(-2px) rotate(-.8deg); }
+  .block:hover sup, .block.on sup { color: var(--red); }
+  .block.todo { background: transparent; border: 1.5px dashed var(--pencil); color: var(--grey); }
+  .block.todo sup { color: var(--pencil); }
+  .block.todo:hover, .block.todo.on { background: var(--wash); border-color: var(--grey); transform: none; }
+  .block.told { border-style: dotted; }
+  .layer.done > .name::after { content: "写好了"; display: inline-block; margin-top: 6px; font-family: var(--hand); font-weight: 400; font-size: 14px; color: var(--red); }
+  .across { margin: 12px 0 0 6px; font-family: var(--hand); color: var(--grey); font-size: 16px; }
+  .start { display: flex; align-items: center; gap: 6px; margin: 2px 0 0 8px; }
+  .start img { width: 84px; }
+  .start span { font-family: var(--hand); font-size: 20px; color: var(--red); }
+  .start svg { width: 54px; height: 44px; overflow: visible; }
+
+  /* The map builds itself from the bottom layer up, then walks the five written chapters until the reader takes over. */
+  .map.build .layer { opacity: 0; transform: translateY(46px) rotate(-1.2deg); }
+  .map.build .layer.up { opacity: 1; transform: none; transition: transform .8s cubic-bezier(.16,1,.3,1), opacity .35s; }
+  .map.build .start { opacity: 0; transition: opacity .6s .2s; }
+  .map.build .start.up { opacity: 1; }
+  .start img { animation: nod 2.6s ease-in-out infinite; transform-origin: 50% 100%; }
+  @keyframes nod { 0%, 100% { transform: rotate(-2deg); } 50% { transform: rotate(3deg) translateY(-3px); } }
+  .card > * { transition: opacity .35s, transform .45s cubic-bezier(.16,1,.3,1); }
+  .card.swap > * { opacity: 0; transform: translateY(8px); transition: none; }
+  .card { position: sticky; top: 24px; padding: 22px 24px 24px; border: 2px solid var(--ink); border-radius: var(--wobble-2); min-height: 360px; }
+  .card .where { font-family: var(--hand); color: var(--red); font-size: 17px; }
+  .card h2 { font-size: 30px; line-height: 1.25; margin: 2px 0 10px; }
+  .card p { margin: 0 0 14px; color: #3a3a3a; font-size: 15.5px; }
+  .card .pi { font-family: var(--mono); font-size: 12.5px; color: var(--grey); word-break: break-all; }
+  .card img { margin: 6px auto 12px; max-height: 190px; }
+  .card .button { margin-top: 8px; font-size: 18px; }
+  .card .soon { font-family: var(--hand); color: var(--grey); font-size: 17px; }
+
+  .below { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: clamp(24px, 5vw, 80px); padding: 96px clamp(20px, 5vw, 64px) 40px; align-items: start; }
+  .below h2 { font-size: clamp(30px, 3.4vw, 46px); }
+  .below .words p { color: #3a3a3a; max-width: 28em; }
+  .below pre { font-size: 13.5px; background: var(--wash); padding: 14px 18px; border-radius: var(--wobble); margin: 14px 0; overflow-x: auto; }
+
+  @media (max-width: 980px) {
+    .hero, .below, .lead { grid-template-columns: minmax(0, 1fr); }
+    .layer { grid-template-columns: 1fr; }
+    .layer > .name { padding: 14px 18px 0; }
+    .blocks { padding: 10px 14px 16px; }
+    .card { position: static; min-height: 0; }
+    .start span { font-size: 17px; }
+    .below { padding-top: 48px; }
+  }
+</style>
+</head>
+<body>
+<nav class="bar">
+  <a class="name" href="#">agent-from-zero</a>
+  <a href="#chapters">章节</a>
+  <a href="#how">怎么学</a>
+  <a href="#">GitHub</a>
+</nav>
+
+<main>
+<section class="hero">
+  <div class="lead">
+    <h1>一个能用的 agent，就是这张图。<br>我们用 Go 把它从下往上写出来。</h1>
+    <p>点任何一块，看它解决什么问题、教程哪一章写它。实心的五章已经写好。</p>
+  </div>
+
+  <div class="map" id="map">
+    <div class="layer">
+      <div class="name">界面<small>用户碰得到的</small></div>
+      <div class="blocks">
+        <a class="block todo" data-k="ui">一次性输出<sup>6</sup></a>
+        <a class="block todo" data-k="ui">JSON 事件流<sup>7</sup></a>
+        <a class="block todo" data-k="ui">交互式终端<sup>7</sup></a>
+        <a class="block todo told" data-k="ui">RPC · SDK</a>
+      </div>
+    </div>
+    <div class="layer">
+      <div class="name">Harness<small>让它真正能用</small></div>
+      <div class="blocks">
+        <a class="block todo" data-k="ctx">上下文组装<sup>6</sup></a>
+        <a class="block todo" data-k="ctx">内置工具<sup>6</sup></a>
+        <a class="block todo" data-k="session">会话持久化<sup>8</sup></a>
+        <a class="block todo" data-k="ext">扩展机制<sup>9</sup></a>
+        <a class="block todo" data-k="sandbox">执行环境与安全<sup>10</sup></a>
+        <a class="block todo" data-k="compact">上下文压缩<sup>11</sup></a>
+        <a class="block todo" data-k="retry">出错与重试<sup>12</sup></a>
+        <a class="block todo" data-k="skills">技能与模板<sup>13</sup></a>
+        <a class="block todo told" data-k="end">外部工具接入</a>
+        <a class="block todo told" data-k="end">多 agent</a>
+      </div>
+    </div>
+    <div class="layer done">
+      <div class="name">Agent 核心<small>那个循环</small></div>
+      <div class="blocks">
+        <a class="block" data-k="tools">工具调用与校验<sup>3</sup></a>
+        <a class="block" data-k="loop">循环<sup>4</sup></a>
+        <a class="block" data-k="loop">事件<sup>4</sup></a>
+        <a class="block" data-k="agent">中断<sup>5</sup></a>
+        <a class="block" data-k="agent">消息排队<sup>5</sup></a>
+      </div>
+    </div>
+    <div class="layer done">
+      <div class="name">模型层<small>各家接口变成一种</small></div>
+      <div class="blocks">
+        <a class="block on" data-k="messages">统一消息格式<sup>1</sup></a>
+        <a class="block" data-k="messages">流式事件<sup>1</sup></a>
+        <a class="block" data-k="real">provider 适配<sup>2</sup></a>
+      </div>
+    </div>
+    <div class="start">
+      <img class="cutout" src="../../site/static/tietou/done.png" alt="铁头站在最底下一层的下面">
+      <svg viewBox="0 0 54 44" aria-hidden="true"><path d="M6 40 C 10 22, 22 12, 44 8" fill="none" stroke="#ce382e" stroke-width="2.2" stroke-linecap="round"/><path d="M34 3 L 45 8 L 37 17" fill="none" stroke="#ce382e" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>从最底下一层开始，一章往上垒一块</span>
+    </div>
+    <div class="across">贯穿各层：测试（每一章都用假模型） · 可观测性与评测（终章）</div>
+  </div>
+
+  <aside class="card" id="card" aria-live="polite"></aside>
+</section>
+
+<section class="below" id="how">
+  <div class="words">
+    <h2>每一章只加一块。</h2>
+    <p>先跑 demo，再读正文。正文从你屏幕上的输出讲起，带你改几行再运行，让这一章要处理的问题先在你的终端里发生，最后才把代码一块一块写出来。</p>
+<pre>cd chapters/01-messages
+go run ./demo</pre>
+    <p>只用 Go 标准库。不要 API key，不联网，一分钟之内出结果。每章最后一节「对照 pi」，指到参照实现源码里的文件和行。</p>
+    <a class="button" href="#">从序章开始读</a>
+  </div>
+  <div id="chapters">
+    <ol class="chapters">
+      <li><span class="no">序章</span><a href="#">地图与一条 prompt 的旅程</a><p>这张图的每一块，和一条 prompt 在 pi 里走过的全过程。没有代码。</p></li>
+      <li><span class="no">第 1 章</span><a href="#">消息、流式事件和假模型</a><p>把模型的回答拆成一串事件来读，写一个照台词回答的假模型。</p></li>
+      <li><span class="no">第 2 章</span><a href="#">接上真模型</a><p>解析 SSE，把分片到达的工具参数拼回来。</p></li>
+      <li><span class="no">第 3 章</span><a href="#">工具：定义、校验、执行</a><p>把每一种失败都变成交还给模型的工具结果。</p></li>
+      <li><span class="no">第 4 章</span><a href="#">Agent 循环</a><p>请求模型、执行工具、送回结果，直到模型不再调用工具。</p></li>
+      <li><span class="no">第 5 章</span><a href="#">有状态的 Agent</a><p>运行中可以喊停、插话、排一句后续消息。</p></li>
+      <li class="todo"><span class="no">第 6 到 13 章</span><span class="title">Harness 的八章，还没写</span></li>
+    </ol>
+  </div>
+</section>
+</main>
+
+<footer>
+  <span class="hand">agent-from-zero</span>
+  <span>参照实现 <a href="#">pi</a> v1.7.0</span>
+  <span>MIT</span>
+  <a href="#">GitHub</a>
+</footer>
+
+<script>
+// What the side card says for each block of the map. Text follows the table in the prologue.
+const BLOCKS = {
+  messages: { where: "第 1 章 · 模型层", title: "消息、流式事件和假模型", solves: "模型的回答是一小段一小段到的。把它拆成一串事件来读，再写一个照台词回答、不联网的假模型。", pi: "packages/ai", img: "../../chapters/01-messages/illustration/01-one-at-a-time.png", done: true },
+  real: { where: "第 2 章 · 模型层", title: "接上真模型", solves: "不同厂商的接口统一成一种消息和事件。解析 SSE，把分片到达的工具参数拼回来。", pi: "packages/ai", img: "../../chapters/02-real-model/illustration/01-data-lines.png", done: true },
+  tools: { where: "第 3 章 · Agent 核心", title: "工具：定义、校验、执行", solves: "模型给的参数不可信，先校验再执行。每一种失败都变成交还给模型的工具结果。", pi: "packages/agent/src/types.ts、packages/schema", img: "../../chapters/03-tools/illustration/01-failure-is-a-result.png", done: true },
+  loop: { where: "第 4 章 · Agent 核心", title: "Agent 循环", solves: "请求模型、执行工具、送回结果，直到结束。每一步发一个事件。", pi: "packages/agent/src/agent-loop.ts", img: "../../chapters/04-agent-loop/illustration/01-run-the-loop.png", done: true },
+  agent: { where: "第 5 章 · Agent 核心", title: "有状态的 Agent", solves: "运行中打断、插话、排后续消息。", pi: "packages/agent/src/agent.ts", img: "../../chapters/05-agent/illustration/01-wait-at-the-door.png", done: true },
+  ctx: { where: "第 6 章 · Harness", title: "最小 harness", solves: "系统提示词、项目说明文件、读写改文件和执行命令。", pi: "core/system-prompt.ts、core/resource-loader.ts、core/tools/" },
+  ui: { where: "第 6、7 章 · 界面", title: "两种界面", solves: "同一个会话接到不同入口。", pi: "modes/、packages/tui" },
+  session: { where: "第 8 章 · Harness", title: "会话持久化", solves: "对话存盘、恢复、分支。", pi: "core/session-manager.ts" },
+  ext: { where: "第 9 章 · Harness", title: "钩子与扩展", solves: "不改核心就能加工具、拦截调用。", pi: "core/extensions/" },
+  sandbox: { where: "第 10 章 · Harness", title: "执行环境与权限", solves: "模型生成的命令不可信：沙箱、权限确认。", pi: "docs/security.md、docs/containerization.md" },
+  compact: { where: "第 11 章 · Harness", title: "上下文压缩", solves: "对话超出窗口时摘要旧内容。", pi: "core/compaction/" },
+  retry: { where: "第 12 章 · Harness", title: "出错与重试", solves: "限流、断流、输出被截断。", pi: "core/agent-session.ts" },
+  skills: { where: "第 13 章 · Harness", title: "技能与提示词模板", solves: "说明按需加载，不占上下文。", pi: "core/skills.ts、core/prompt-templates.ts" },
+  end: { where: "终章 · 只讲不写", title: "地图上没写代码的部分", solves: "接别人写好的工具（MCP）、子 agent 和后台任务。", pi: "packages/mcp、packages/durable" },
+};
+const card = document.getElementById("card");
+function show(key) {
+  const b = BLOCKS[key];
+  card.classList.add("swap");
+  requestAnimationFrame(() => requestAnimationFrame(() => card.classList.remove("swap")));
+  card.innerHTML = '<div class="where">' + b.where + "</div><h2>" + b.title + "</h2>" +
+    (b.img ? '<img class="picture" src="' + b.img + '" alt="">' : "") +
+    "<p>" + b.solves + '</p><div class="pi">pi 里在 ' + b.pi + "</div>" +
+    (b.done ? '<a class="button" href="#">读这一章</a>' : '<div class="soon">还没写。写好了这一块会变成实心。</div>');
+  document.querySelectorAll(".block").forEach(el => el.classList.toggle("on", el.dataset.k === key));
+}
+let tour = null;
+const take = key => { clearInterval(tour); tour = null; show(key); };
+document.querySelectorAll(".block").forEach(el => {
+  el.tabIndex = 0;
+  el.addEventListener("mouseenter", () => take(el.dataset.k));
+  el.addEventListener("focus", () => take(el.dataset.k));
+  el.addEventListener("click", () => take(el.dataset.k));
+});
+show("messages");
+const map = document.getElementById("map"), still = matchMedia("(prefers-reduced-motion: reduce)").matches || location.hash === "#still";
+if (!still) {
+  map.classList.add("build");
+  const layers = [...map.querySelectorAll(".layer")].reverse();
+  layers.forEach((layer, i) => setTimeout(() => layer.classList.add("up"), 250 + i * 380));
+  setTimeout(() => map.querySelector(".start").classList.add("up"), 250 + layers.length * 380);
+  const written = ["messages", "real", "tools", "loop", "agent"];
+  let at = 0;
+  setTimeout(() => { tour = setInterval(() => { at = (at + 1) % written.length; show(written[at]); }, 2600); }, 2200);
+}
+</script>
+</body>
+</html>
