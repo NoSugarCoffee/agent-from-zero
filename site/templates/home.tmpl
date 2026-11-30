@@ -1,0 +1,85 @@
+{{define "title"}}agent-from-zero · 用 Go 从零写一个 agent{{end}}
+
+{{define "head"}}
+<link rel="stylesheet" href="static/home.css">
+<script src="static/home.js" defer></script>
+{{- end}}
+
+{{define "top" -}}
+  <a href="#chapters">章节</a>
+  <a href="#how">怎么学</a>
+  <a href="https://github.com/NoSugarCoffee/agent-from-zero">GitHub</a>
+{{- end}}
+
+{{define "content" -}}
+<main id="text">
+<section class="hero">
+  <div class="lead">
+    <h1>一个能用的 agent，就是这张图。<br>我们用 Go 把它从下往上写出来。</h1>
+    <p>点任何一块，看它解决什么问题、教程哪一章写它。实心的 {{.Written}} 章已经写好。</p>
+  </div>
+
+  <div class="map" id="map">
+    {{- range .Layers}}
+    <div class="layer{{if .Done}} done{{end}}">
+      <div class="name">{{.Name}}<small>{{.Note}}</small>{{if .Done}}<span class="finished">写好了</span>{{end}}</div>
+      <div class="blocks">
+        {{- range .Blocks}}
+        <a class="block {{.Class}}"{{with .Href}} href="{{.}}"{{end}} data-k="{{.Key}}">{{.Name}}{{with .Mark}}<sup>{{.}}</sup>{{end}}</a>
+        {{- end}}
+      </div>
+    </div>
+    {{- end}}
+    <div class="start">
+      <img class="cutout" src="static/tietou/done.png" alt="铁头站在最底下一层的下面" width="84" height="92">
+      <svg viewBox="0 0 54 44" aria-hidden="true"><path d="M6 40 C 10 22, 22 12, 44 8" fill="none" stroke="#ce382e" stroke-width="2.2" stroke-linecap="round"/><path d="M34 3 L 45 8 L 37 17" fill="none" stroke="#ce382e" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>从最底下一层开始，一章往上垒一块</span>
+    </div>
+    <div class="across">贯穿各层：测试（每一章都用假模型） · 可观测性与评测（终章）</div>
+  </div>
+
+  {{with .Card -}}
+  <aside class="card" id="card" aria-live="polite">
+    <div class="where">{{.Where}}</div>
+    <h2>{{.Title}}</h2>
+    {{- with .Picture}}
+    <img class="picture" src="{{.}}" alt="">
+    {{- end}}
+    <p>{{.Solves}}</p>
+    <div class="pi">pi 里在 {{.PI}}</div>
+    {{- if .Href}}
+    <a class="button" href="{{.Href}}">读这一章</a>
+    {{- else}}
+    <div class="soon">还没写。写好了这一块会变成实心。</div>
+    {{- end}}
+  </aside>
+  {{- end}}
+  <script type="application/json" id="map-data">{{.Data}}</script>
+</section>
+
+<section class="below" id="how">
+  <div class="words">
+    <h2>每一章只加一块。</h2>
+    <p>先跑 demo，再读正文。正文从你屏幕上的输出讲起，带你改几行再运行，让这一章要处理的问题先在你的终端里发生，最后才把代码一块一块写出来。</p>
+    {{- with .Demo}}
+<pre>cd chapters/{{.}}
+go run ./demo</pre>
+    {{- end}}
+    <p>只用 Go 标准库。不要 API key，不联网，一分钟之内出结果。每章最后一节「对照 pi」，指到参照实现源码里的文件和行。</p>
+    {{- with .Chapters}}{{with index . 0}}
+    <a class="button" href="{{.Dir}}/">从{{.Label}}开始读</a>
+    {{- end}}{{end}}
+  </div>
+  <div id="chapters">
+    <ol class="chapters">
+      {{- range .Chapters}}
+      <li><span class="no">{{.Label}}</span><a href="{{.Dir}}/">{{.Title}}</a>{{with index $.Summaries .Dir}}<p>{{.}}</p>{{end}}</li>
+      {{- end}}
+      {{- range .Planned}}
+      <li class="todo"><span class="no">{{.Label}}</span><span class="title">{{.Title}}</span></li>
+      {{- end}}
+    </ol>
+  </div>
+</section>
+</main>
+{{- end}}

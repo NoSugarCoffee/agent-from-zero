@@ -34,10 +34,13 @@ img { max-width: 100%; height: auto; }
 
 /* Top bar: the name, where this chapter sits, and the mini map. */
 .bar { display: flex; align-items: center; gap: 12px 28px; flex-wrap: wrap; padding: 18px var(--gutter); border-bottom: 1.5px solid var(--ink); }
-.bar .name { font-family: var(--mono); font-weight: 600; font-size: 15px; margin-right: auto; }
+.bar .name { font-family: var(--mono); font-weight: 600; font-size: 15px; margin-right: auto; text-decoration: none; }
 .here { margin: 0; font-family: var(--hand); font-size: 16px; line-height: 1.5; color: var(--grey); text-align: right; }
 .here b { color: var(--red); font-weight: 700; }
 
+/* The mini map is also the way back to the whole map on the homepage. */
+.minimap { display: block; text-decoration: none; }
+.minimap:hover > ol { background: var(--wash); }
 .minimap ol { list-style: none; margin: 0; padding: 0; }
 .minimap > ol { border: 1.5px solid var(--ink); border-radius: var(--wobble-2); padding: 3px 10px; }
 .minimap .row { display: grid; grid-template-columns: 5.6em auto; align-items: center; padding: 3px 0; }
@@ -55,7 +58,7 @@ img { max-width: 100%; height: auto; }
 .page { display: grid; grid-template-columns: 15rem minmax(0, 72ch) 13.5rem; gap: 56px; justify-content: center; padding: 0 var(--gutter); }
 .chapters-menu, .toc { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; scrollbar-width: thin; padding: 40px 0 32px; }
 
-.chapters-menu summary { list-style: none; font-family: var(--hand); font-size: 15px; color: var(--grey); margin-bottom: 10px; cursor: default; }
+.chapters-menu summary { list-style: none; font-family: var(--hand); font-size: 15px; color: var(--grey); margin-bottom: 10px; cursor: pointer; }
 .chapters-menu summary::-webkit-details-marker { display: none; }
 .chapters-nav ol { list-style: none; margin: 0; padding: 0; }
 .chapters-nav li { border-top: 1px solid var(--wash); }
@@ -65,7 +68,7 @@ img { max-width: 100%; height: auto; }
 .chapters-nav a:hover { color: var(--red); }
 .chapters-nav a[aria-current="page"] { background: var(--wash); border-radius: var(--wobble-small); font-weight: 700; }
 .chapters-nav .todo { padding-top: 5px; padding-bottom: 5px; font-size: 15px; color: var(--grey); }
-.chapters-nav .todo .no { color: var(--pencil); }
+.chapters-nav .todo .no { color: var(--grey); }
 .chapters-nav .todo + .todo, .chapters-nav li:not(.todo) + .todo { border-top: 1px dashed var(--pencil); }
 
 .toc-title { margin: 0 0 10px; font-family: var(--hand); font-size: 15px; color: var(--grey); }

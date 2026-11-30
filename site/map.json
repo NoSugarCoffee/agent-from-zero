@@ -4,9 +4,9 @@
       "name": "界面",
       "note": "用户碰得到的",
       "blocks": [
-        { "name": "一次性输出", "key": "ui" },
-        { "name": "JSON 事件流", "key": "ui" },
-        { "name": "交互式终端", "key": "ui" },
+        { "name": "一次性输出", "key": "ui", "mark": "6" },
+        { "name": "JSON 事件流", "key": "ui", "mark": "7" },
+        { "name": "交互式终端", "key": "ui", "mark": "7" },
         { "name": "RPC · SDK", "key": "end" }
       ]
     },
@@ -14,14 +14,14 @@
       "name": "Harness",
       "note": "让它真正能用",
       "blocks": [
-        { "name": "上下文组装", "key": "ctx" },
-        { "name": "内置工具", "key": "ctx" },
-        { "name": "会话持久化", "key": "session" },
-        { "name": "扩展机制", "key": "ext" },
-        { "name": "执行环境与安全", "key": "sandbox" },
-        { "name": "上下文压缩", "key": "compact" },
-        { "name": "出错与重试", "key": "retry" },
-        { "name": "技能与模板", "key": "skills" },
+        { "name": "上下文组装", "key": "ctx", "mark": "6" },
+        { "name": "内置工具", "key": "ctx", "mark": "6" },
+        { "name": "会话持久化", "key": "session", "mark": "8" },
+        { "name": "扩展机制", "key": "ext", "mark": "9" },
+        { "name": "执行环境与安全", "key": "sandbox", "mark": "10" },
+        { "name": "上下文压缩", "key": "compact", "mark": "11" },
+        { "name": "出错与重试", "key": "retry", "mark": "12" },
+        { "name": "技能与模板", "key": "skills", "mark": "13" },
         { "name": "外部工具接入", "key": "end" },
         { "name": "多 agent", "key": "end" }
       ]
@@ -30,20 +30,20 @@
       "name": "Agent 核心",
       "note": "那个循环",
       "blocks": [
-        { "name": "工具调用与校验", "key": "tools" },
-        { "name": "循环", "key": "loop" },
-        { "name": "事件", "key": "loop" },
-        { "name": "中断", "key": "agent" },
-        { "name": "消息排队", "key": "agent" }
+        { "name": "工具调用与校验", "key": "tools", "mark": "3" },
+        { "name": "循环", "key": "loop", "mark": "4" },
+        { "name": "事件", "key": "loop", "mark": "4" },
+        { "name": "中断", "key": "agent", "mark": "5" },
+        { "name": "消息排队", "key": "agent", "mark": "5" }
       ]
     },
     {
       "name": "模型层",
       "note": "各家接口变成一种",
       "blocks": [
-        { "name": "统一消息格式", "key": "messages" },
-        { "name": "流式事件", "key": "messages" },
-        { "name": "provider 适配", "key": "real" }
+        { "name": "统一消息格式", "key": "messages", "mark": "1" },
+        { "name": "流式事件", "key": "messages", "mark": "1" },
+        { "name": "provider 适配", "key": "real", "mark": "2" }
       ]
     }
   ],
@@ -171,5 +171,13 @@
     { "label": "第 12 章", "title": "出错与重试" },
     { "label": "第 13 章", "title": "技能与提示词模板" },
     { "label": "终章", "title": "地图上没写代码的部分" }
-  ]
+  ],
+  "summaries": {
+    "00-map": "这张图的每一块，和一条 prompt 在 pi 里走过的全过程。没有代码。",
+    "01-messages": "把模型的回答拆成一串事件来读，写一个照台词回答的假模型。",
+    "02-real-model": "解析 SSE，把分片到达的工具参数拼回来。",
+    "03-tools": "把每一种失败都变成交还给模型的工具结果。",
+    "04-agent-loop": "请求模型、执行工具、送回结果，直到模型不再调用工具。",
+    "05-agent": "运行中可以喊停、插话、排一句后续消息。"
+  }
 }

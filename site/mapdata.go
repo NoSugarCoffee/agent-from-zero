@@ -15,11 +15,13 @@ import (
 const mapFile = "site/map.json"
 
 // Map is the overview map: four layers of blocks, what each block's card says,
-// and the chapters that are planned but not written.
+// and the chapters that are planned but not written. Summaries holds the line the
+// homepage's chapter list shows under each chapter, by chapter directory.
 type Map struct {
-	Layers  []Layer          `json:"layers"`
-	Entries map[string]Entry `json:"entries"`
-	Planned []PlannedChapter `json:"planned"`
+	Layers    []Layer           `json:"layers"`
+	Entries   map[string]Entry  `json:"entries"`
+	Planned   []PlannedChapter  `json:"planned"`
+	Summaries map[string]string `json:"summaries"`
 }
 
 // Layer is one row of the map, from 界面 at the top to 模型层 at the bottom.
@@ -29,10 +31,12 @@ type Layer struct {
 	Blocks []Block `json:"blocks"`
 }
 
-// Block is one named box on the map; Key selects its Entry.
+// Block is one named box on the map; Key selects its Entry. Mark is the chapter
+// number written small in its corner, empty for a block no chapter codes.
 type Block struct {
 	Name string `json:"name"`
 	Key  string `json:"key"`
+	Mark string `json:"mark,omitempty"`
 }
 
 // Entry is what the map says about the blocks sharing one key. Chapters lists the
@@ -124,6 +128,22 @@ func (m Map) Check(chapters []Chapter) error {
 		return fmt.Errorf("%s does not match chapters/:\n  %s\nedit %s so each written chapter is in the \"chapters\" of the entry for its blocks", mapFile, strings.Join(problems, "\n  "), mapFile)
 	}
 	return nil
+}
+
+// Unwritten returns the planned chapters that have no directory yet. A planned
+// chapter stays in map.json after it is written; the directory wins.
+func (m Map) Unwritten(chapters []Chapter) []PlannedChapter {
+	written := map[string]bool{}
+	for _, chapter := range chapters {
+		written[chapter.Label] = true
+	}
+	var unwritten []PlannedChapter
+	for _, planned := range m.Planned {
+		if !written[planned.Label] {
+			unwritten = append(unwritten, planned)
+		}
+	}
+	return unwritten
 }
 
 func chapterDirs(chapters []Chapter) map[string]bool {

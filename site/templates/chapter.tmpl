@@ -5,7 +5,7 @@
   {{- if .Here}}{{.Chapter.Label}}在图上：{{range $i, $layer := .Here}}{{if $i}}；{{end}}{{$layer.Layer}} · <b>{{range $j, $name := $layer.Blocks}}{{if $j}}、{{end}}{{$name}}{{end}}</b>{{end}}
   {{- else}}{{.Chapter.Label}}讲的是整张图{{end -}}
 </p>
-<div class="minimap" role="group" aria-label="全景地图，这一章写的块标红">
+<a class="minimap" href="{{.Root}}" aria-label="全景地图，这一章写的块标红；回到首页">
   <ol>
   {{- range .MiniMap}}
     <li class="row"><span class="layer">{{.Name}}</span><ol class="cells">
@@ -13,7 +13,7 @@
     </ol></li>
   {{- end}}
   </ol>
-</div>
+</a>
 {{- end}}
 
 {{define "content" -}}

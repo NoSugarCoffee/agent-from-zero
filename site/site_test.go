@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -337,7 +339,8 @@ var miniBlock = regexp.MustCompile(`<li class="cell[^"]*"( aria-current="true")?
 
 func TestChapterPageMarksItsBlocksOnTheMiniMap(t *testing.T) {
 	out := buildSite(t)
-	mini := between(t, readPage(t, out, "04-agent-loop"), `<div class="minimap"`, `</div>`)
+	page := readPage(t, out, "04-agent-loop")
+	mini := between(t, page, `<a class="minimap" href="../"`, `</a>`)
 	blocks := miniBlock.FindAllStringSubmatch(mini, -1)
 	if len(blocks) == 0 {
 		t.Fatalf("mini map has no blocks:\n%s", mini)
@@ -347,5 +350,174 @@ func TestChapterPageMarksItsBlocksOnTheMiniMap(t *testing.T) {
 		if want := name == "循环" || name == "事件"; current != want {
 			t.Errorf("block %q: current=%v, want %v", name, current, want)
 		}
+	}
+	if !strings.Contains(page, `<a class="name" href="../">agent-from-zero</a>`) {
+		t.Error("the name in the top bar must link to the homepage")
+	}
+}
+
+// scriptElement matches a whole <script> element; dropping them leaves what a reader without JavaScript gets.
+var scriptElement = regexp.MustCompile(`(?s)<script\b.*?</script>`)
+
+var mapDataScript = regexp.MustCompile(`(?s)<script type="application/json" id="map-data">(.*?)</script>`)
+
+func TestHomeShowsTheWholeMapWithoutScript(t *testing.T) {
+	out := buildSite(t)
+	siteMap, chapters := loadRealMap(t)
+	page := readPage(t, out, ".")
+	markup := scriptElement.ReplaceAllString(page, "")
+
+	for _, layer := range siteMap.Layers {
+		if !strings.Contains(markup, ">"+layer.Name+"<") {
+			t.Errorf("homepage lacks layer %q", layer.Name)
+		}
+		for _, block := range layer.Blocks {
+			if !strings.Contains(markup, ">"+block.Name+"<") {
+				t.Errorf("homepage lacks block %q", block.Name)
+			}
+		}
+	}
+	for _, chapter := range chapters {
+		if !strings.Contains(markup, `href="`+chapter.Dir+`/"`) {
+			t.Errorf("homepage has no relative link to %s/", chapter.Dir)
+		}
+	}
+	for _, planned := range siteMap.Planned {
+		if !strings.Contains(markup, planned.Title) {
+			t.Errorf("homepage lacks planned chapter %q", planned.Title)
+		}
+	}
+	// A block's link is its chapter, so the map is a table of contents without the card.
+	for _, layer := range siteMap.Layers {
+		for _, block := range layer.Blocks {
+			entry := siteMap.Entries[block.Key]
+			if !siteMap.Written(chapters)[block.Key] {
+				continue
+			}
+			link := regexp.MustCompile(`<a class="block [^"]*" href="` + regexp.QuoteMeta(entry.Chapters[0]) + `/"[^>]*>` + regexp.QuoteMeta(block.Name) + `<`)
+			if !link.MatchString(markup) {
+				t.Errorf("written block %q is not a link to %s/", block.Name, entry.Chapters[0])
+			}
+		}
+	}
+
+	match := mapDataScript.FindStringSubmatch(page)
+	if match == nil {
+		t.Fatal(`homepage has no <script type="application/json" id="map-data"> with the card text`)
+	}
+	var data struct {
+		Cards map[string]struct{ Where, Title, Solves, PI, Picture, Href string }
+		Tour  []string
+	}
+	if err := json.Unmarshal([]byte(match[1]), &data); err != nil {
+		t.Fatalf("card data is not JSON: %v\n%s", err, match[1])
+	}
+	for key, entry := range siteMap.Entries {
+		card, ok := data.Cards[key]
+		if !ok || card.Where != entry.Where || card.Title != entry.Title || card.Solves != entry.Solves || card.PI != entry.PI {
+			t.Errorf("card %q does not carry entry text: got %+v", key, card)
+		}
+	}
+	if want := []string{"messages", "real", "tools", "loop", "agent"}; !slices.Equal(data.Tour, want) {
+		t.Errorf("tour = %v, want the written entries in chapter order %v", data.Tour, want)
+	}
+	if got := data.Cards["messages"]; got.Href != "01-messages/" || got.Picture != "01-messages/illustration/01-one-at-a-time.png" {
+		t.Errorf("written card links and pictures its chapter: got %+v", got)
+	}
+	if got := data.Cards["ctx"]; got.Href != "" || got.Picture != "" {
+		t.Errorf("unwritten card must have no link or picture: got %+v", got)
+	}
+
+	card := between(t, markup, `<aside class="card"`, `</aside>`)
+	for _, want := range []string{siteMap.Entries["messages"].Title, `href="01-messages/"`, `src="01-messages/illustration/01-one-at-a-time.png"`} {
+		if !strings.Contains(card, want) {
+			t.Errorf("first card is not in the HTML: lacks %q\n%s", want, card)
+		}
+	}
+}
+
+var layerMarkup = regexp.MustCompile(`(?s)<div class="layer([^"]*)">\s*<div class="name">([^<]+)(.*?)</div>`)
+var blockMarkup = regexp.MustCompile(`<a class="block ([^"]*)"[^>]*>([^<]+)<`)
+
+func TestHomeMarksWrittenBlocks(t *testing.T) {
+	out := buildSite(t)
+	siteMap, chapters := loadRealMap(t)
+	markup := scriptElement.ReplaceAllString(readPage(t, out, "."), "")
+	written := siteMap.Written(chapters)
+
+	classes := map[string]string{}
+	for _, match := range blockMarkup.FindAllStringSubmatch(markup, -1) {
+		classes[match[2]] = " " + match[1] + " "
+	}
+	layerDone := map[string]bool{}
+	for _, layer := range siteMap.Layers {
+		done := true
+		for _, block := range layer.Blocks {
+			class, ok := classes[block.Name]
+			if !ok {
+				t.Errorf("block %q is not on the homepage", block.Name)
+				continue
+			}
+			entry := siteMap.Entries[block.Key]
+			done = done && written[block.Key]
+			if written[block.Key] != strings.Contains(class, " written ") || written[block.Key] == strings.Contains(class, " todo ") {
+				t.Errorf("block %q: class %q, written=%v", block.Name, class, written[block.Key])
+			}
+			if entry.Told != strings.Contains(class, " told ") {
+				t.Errorf("block %q: class %q, told=%v", block.Name, class, entry.Told)
+			}
+		}
+		layerDone[layer.Name] = done
+	}
+	if !layerDone["模型层"] || layerDone["界面"] {
+		t.Fatalf("real data should have 模型层 done and 界面 not: %v", layerDone)
+	}
+
+	layers := layerMarkup.FindAllStringSubmatch(markup, -1)
+	if len(layers) != len(siteMap.Layers) {
+		t.Fatalf("found %d layers on the homepage, want %d", len(layers), len(siteMap.Layers))
+	}
+	for _, layer := range layers {
+		name, says := layer[2], strings.Contains(layer[3], "写好了")
+		if says != layerDone[name] || strings.Contains(layer[1], "done") != layerDone[name] {
+			t.Errorf("layer %q: says 写好了=%v, class %q, want done=%v", name, says, layer[1], layerDone[name])
+		}
+	}
+}
+
+var cssComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
+var cssRule = regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`)
+var hiding = regexp.MustCompile(`opacity:\s*0(\s*[;}]|\s*$)|visibility:\s*hidden|display:\s*none`)
+var mapPart = regexp.MustCompile(`\.(map|layer|blocks|block|start)\b`)
+
+func TestHomeHidesNothingByDefault(t *testing.T) {
+	css, err := assets.ReadFile("static/home.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden := 0
+	for _, rule := range cssRule.FindAllStringSubmatch(cssComment.ReplaceAllString(string(css), ""), -1) {
+		if !hiding.MatchString(rule[2]) {
+			continue
+		}
+		for _, selector := range strings.Split(rule[1], ",") {
+			if !mapPart.MatchString(selector) {
+				continue
+			}
+			hidden++
+			if !strings.Contains(selector, ".build") {
+				t.Errorf("home.css hides %q without the .build class the script adds", strings.TrimSpace(selector))
+			}
+		}
+	}
+	if hidden == 0 {
+		t.Error("home.css has no starting state for the build-up motion; the test no longer sees it")
+	}
+	script, err := assets.ReadFile("static/home.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(script), `classList.add("build")`) {
+		t.Error(`home.js must add the "build" class that starts the motion`)
 	}
 }

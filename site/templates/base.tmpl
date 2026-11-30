@@ -10,11 +10,12 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-bold.css">
 <link rel="stylesheet" href="{{.Root}}static/site.css">
+{{- block "head" .}}{{end}}
 </head>
 <body>
 <a class="skip" href="#text">跳到正文</a>
 <header class="bar">
-  <span class="name">agent-from-zero</span>
+  <a class="name" href="{{or .Root "./"}}">agent-from-zero</a>
   {{template "top" .}}
 </header>
 {{template "content" .}}

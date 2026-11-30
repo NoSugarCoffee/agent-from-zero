@@ -17,12 +17,15 @@ import (
 //go:embed static templates
 var assets embed.FS
 
-var chapterTemplate = template.Must(template.ParseFS(assets, "templates/base.tmpl", "templates/chapter.tmpl"))
+var (
+	chapterTemplate = template.Must(template.ParseFS(assets, "templates/base.tmpl", "templates/chapter.tmpl"))
+	homeTemplate    = template.Must(template.ParseFS(assets, "templates/base.tmpl", "templates/home.tmpl"))
+)
 
 // assetDirs are the directories next to a README that the chapter page links to.
 var assetDirs = []string{"illustration", "diagram"}
 
-// Build clears outDir and writes one page per chapter plus its assets and static files.
+// Build clears outDir and writes the homepage, one page per chapter plus its assets, and the static files.
 func Build(chaptersDir, outDir string) error {
 	chapters, err := LoadChapters(chaptersDir)
 	if err != nil {
@@ -36,6 +39,10 @@ func Build(chaptersDir, outDir string) error {
 	if err := siteMap.Check(chapters); err != nil {
 		return err
 	}
+	openers, err := findOpeners(chaptersDir, chapters)
+	if err != nil {
+		return err
+	}
 	if err := checkOutDirIsSafeToClear(chaptersDir, outDir); err != nil {
 		return err
 	}
@@ -47,6 +54,9 @@ func Build(chaptersDir, outDir string) error {
 	}
 	if err := copyFS(assets, "static", filepath.Join(outDir, "static")); err != nil {
 		return err
+	}
+	if err := writePage(filepath.Join(outDir, "index.html"), homeTemplate, newHomePage(siteMap, chapters, openers)); err != nil {
+		return fmt.Errorf("homepage: %w", err)
 	}
 	for i := range chapters {
 		if err := writeChapter(chaptersDir, outDir, newChapterPage(siteMap, chapters, i)); err != nil {
@@ -85,16 +95,8 @@ func writeChapter(chaptersDir, outDir string, page chapterPage) error {
 	if err := os.MkdirAll(pageDir, 0o755); err != nil {
 		return fmt.Errorf("create %s: %w", pageDir, err)
 	}
-	file, err := os.Create(filepath.Join(pageDir, "index.html"))
-	if err != nil {
-		return fmt.Errorf("create page for %s: %w", chapter.Dir, err)
-	}
-	if err := chapterTemplate.ExecuteTemplate(file, "base", page); err != nil {
-		file.Close()
-		return fmt.Errorf("render page for %s: %w", chapter.Dir, err)
-	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("write page for %s: %w", chapter.Dir, err)
+	if err := writePage(filepath.Join(pageDir, "index.html"), chapterTemplate, page); err != nil {
+		return fmt.Errorf("page for %s: %w", chapter.Dir, err)
 	}
 	for _, name := range assetDirs {
 		source := filepath.Join(chaptersDir, chapter.Dir, name)
@@ -104,6 +106,22 @@ func writeChapter(chaptersDir, outDir string, page chapterPage) error {
 		if err := copyFS(os.DirFS(source), ".", filepath.Join(pageDir, name)); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// writePage renders view through the "base" template of tmpl into the file at path.
+func writePage(path string, tmpl *template.Template, view any) error {
+	file, err := os.Create(path)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", path, err)
+	}
+	if err := tmpl.ExecuteTemplate(file, "base", view); err != nil {
+		file.Close()
+		return fmt.Errorf("render %s: %w", path, err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
 }
@@ -167,16 +185,7 @@ func newChapterPage(siteMap Map, chapters []Chapter, index int) chapterPage {
 	if index+1 < len(chapters) {
 		page.Next = &chapters[index+1]
 	}
-	written := map[string]bool{}
-	for _, chapter := range chapters {
-		written[chapter.Label] = true
-	}
-	for _, planned := range siteMap.Planned {
-		// A planned chapter stays in map.json after it is written; the directory wins.
-		if !written[planned.Label] {
-			page.Planned = append(page.Planned, planned)
-		}
-	}
+	page.Planned = siteMap.Unwritten(chapters)
 	if page.Next == nil && len(page.Planned) > 0 {
 		page.NextPlanned = &page.Planned[0]
 	}
@@ -205,4 +214,164 @@ func newChapterPage(siteMap Map, chapters []Chapter, index int) chapterPage {
 		}
 	}
 	return page
+}
+
+// openerPrefix starts the file name of a chapter's opening picture in its illustration directory.
+const openerPrefix = "01-"
+
+// openerExtensions are the picture types an opener may have; the directory also holds prompt notes.
+var openerExtensions = []string{".png", ".jpg", ".jpeg", ".webp", ".svg"}
+
+// findOpeners returns, by chapter directory, the address of each chapter's opening
+// picture relative to the site root. A chapter without one is left out.
+func findOpeners(chaptersDir string, chapters []Chapter) (map[string]string, error) {
+	openers := map[string]string{}
+	for _, chapter := range chapters {
+		entries, err := os.ReadDir(filepath.Join(chaptersDir, chapter.Dir, "illustration"))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read illustrations of %s: %w", chapter.Dir, err)
+		}
+		// os.ReadDir sorts, so the first match is stable.
+		for _, entry := range entries {
+			name := entry.Name()
+			if strings.HasPrefix(name, openerPrefix) && slices.Contains(openerExtensions, strings.ToLower(filepath.Ext(name))) {
+				openers[chapter.Dir] = chapter.Dir + "/illustration/" + name
+				break
+			}
+		}
+	}
+	return openers, nil
+}
+
+// homePage is everything home.tmpl shows: the map, the first card, the data the
+// script needs for the other cards, and the chapter list.
+type homePage struct {
+	// Root is empty: the homepage is the site root, and base.tmpl prefixes addresses with it.
+	Root     string
+	Layers   []homeLayer
+	Card     homeCard // the card the page opens with, so it reads without JavaScript
+	Data     homeData
+	Chapters []Chapter
+	Planned  []PlannedChapter
+	// Summaries is the line under each chapter in the chapter list, by directory.
+	Summaries map[string]string
+	// Written counts the chapters that write blocks of the map, for the lead line.
+	Written int
+	// Demo is the first chapter that writes a block, the one whose demo to run first.
+	Demo string
+}
+
+type homeLayer struct {
+	Name, Note string
+	Done       bool // every block of the layer is written
+	Blocks     []homeBlock
+}
+
+// homeBlock is one block of the map. Class is its CSS classes:
+// "written", "todo" or "todo told", plus "on" while the card shows it.
+// Href is its chapter's page, empty while the chapter is not written.
+type homeBlock struct {
+	Name, Mark, Key, Class, Href string
+}
+
+// homeCard is what the side card says about one map entry. Href and Picture are
+// empty while its chapters are not written.
+type homeCard struct {
+	Where   string `json:"where"`
+	Title   string `json:"title"`
+	Solves  string `json:"solves"`
+	PI      string `json:"pi"`
+	Picture string `json:"picture"`
+	Href    string `json:"href"`
+}
+
+// homeData is the card text the script swaps in, and the keys it walks through
+// on its own before the reader takes over.
+type homeData struct {
+	Cards map[string]homeCard `json:"cards"`
+	Tour  []string            `json:"tour"`
+}
+
+func newHomePage(siteMap Map, chapters []Chapter, openers map[string]string) homePage {
+	written := siteMap.Written(chapters)
+	order := map[string]int{}
+	for i, chapter := range chapters {
+		order[chapter.Dir] = i
+	}
+
+	page := homePage{
+		Chapters:  chapters,
+		Planned:   siteMap.Unwritten(chapters),
+		Summaries: siteMap.Summaries,
+		Data:      homeData{Cards: map[string]homeCard{}},
+	}
+	onMap := map[string]bool{}
+	for key, entry := range siteMap.Entries {
+		card := homeCard{Where: entry.Where, Title: entry.Title, Solves: entry.Solves, PI: entry.PI}
+		if written[key] {
+			first := entry.Chapters[0]
+			card.Href = first + "/"
+			card.Picture = openers[first]
+			for _, dir := range entry.Chapters {
+				onMap[dir] = true
+			}
+		}
+		page.Data.Cards[key] = card
+	}
+	page.Written = len(onMap)
+	for _, chapter := range chapters {
+		if onMap[chapter.Dir] {
+			page.Demo = chapter.Dir
+			break
+		}
+	}
+	// The tour reads like the tutorial: chapter order, and bottom-up map order inside one chapter.
+	for _, layer := range slices.Backward(siteMap.Layers) {
+		for _, block := range layer.Blocks {
+			if written[block.Key] && !slices.Contains(page.Data.Tour, block.Key) {
+				page.Data.Tour = append(page.Data.Tour, block.Key)
+			}
+		}
+	}
+	slices.SortStableFunc(page.Data.Tour, func(a, b string) int {
+		return order[siteMap.Entries[a].Chapters[0]] - order[siteMap.Entries[b].Chapters[0]]
+	})
+
+	shown := firstShown(siteMap, page.Data.Tour)
+	page.Card = page.Data.Cards[shown]
+	for _, layer := range siteMap.Layers {
+		home := homeLayer{Name: layer.Name, Note: layer.Note, Done: true}
+		for _, block := range layer.Blocks {
+			entry := siteMap.Entries[block.Key]
+			view := homeBlock{Name: block.Name, Mark: block.Mark, Key: block.Key, Class: "written"}
+			switch {
+			case written[block.Key]:
+				view.Href = page.Data.Cards[block.Key].Href
+			case entry.Told:
+				view.Class = "todo told"
+			default:
+				view.Class = "todo"
+			}
+			if block.Key == shown {
+				view.Class += " on"
+			}
+			home.Done = home.Done && written[block.Key]
+			home.Blocks = append(home.Blocks, view)
+		}
+		page.Layers = append(page.Layers, home)
+	}
+	return page
+}
+
+// firstShown picks the card the page opens with: the first written chapter's, or,
+// before any chapter is written, the first block of the bottom layer, where the tutorial starts.
+func firstShown(siteMap Map, tour []string) string {
+	if len(tour) > 0 {
+		return tour[0]
+	}
+	bottom := siteMap.Layers[len(siteMap.Layers)-1]
+	return bottom.Blocks[0].Key
 }
