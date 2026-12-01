@@ -1,6 +1,6 @@
 # 第 13 章 技能与提示词模板：用到时再读进来
 
-假设你们团队写发布说明有一套规矩：用 git log 列出上个版本以来的提交，按「新功能」「修复」「文档」分组，不写内部重构。想让 agent 照着做，最直接的办法是写进 `AGENTS.md`，第 6 章会把它整段放进系统提示词。一套规矩这样做没问题，可规矩会越攒越多：写发布说明、审代码、升级依赖、查线上问题，每套几十上百行。全都放进系统提示词，每次请求都得带上，哪怕你只是问一句「这个函数是干什么的」。
+假设你们团队写发布说明有一套规矩：用 git log 列出上个版本以来的提交，按「新功能」「修复」「文档」分组，不写内部重构。想让 agent 照着做，最直接的办法是写进 `AGENTS.md`，第 6 章把它整段放进了系统提示词。一套规矩这样做没问题，可规矩会越攒越多：写发布说明、审代码、升级依赖、查线上问题，每套几十上百行。全都放进系统提示词，每次请求都得带上，哪怕你只是问一句「这个函数是干什么的」。
 
 这一章换个做法：系统提示词里只放每套规矩的名字、一句描述和文件路径，模型觉得用得上，再自己用 `read` 去读正文。这样的一套规矩叫一个技能（skill）。你也可以不等模型判断，敲 `/skill:名字` 直接把正文放进消息。另外还有提示词模板：常敲的一段话写成文件，敲 `/review 第 3 章` 这样一个命令，它在发出之前就展开了。代码已经写好了，先跑起来：
 
@@ -63,7 +63,7 @@ References are relative to .afz/skills/release-notes.
 > /review 第 3 章 "错别字和链接"
 模型收到的用户消息：
 检查第 3 章的 README，重点看错别字和链接。逐条列出问题和所在的行。
-参数像 shell 一样切开：第、3、章是 $1 到 $3，引号里的「错别字和链接」是一个参数 $4。
+参数像 shell 一样按空格切开，依次填进 $1 到 $9；一对引号里的字算一个参数，空格也留在里面。
 ```
 
 ## 一起读这四段
@@ -150,7 +150,7 @@ demo 建了一个临时目录当工作目录，在里面写了三个文件，都
  	skills, skillDiagnostics, err := harness.LoadSkills(dir)
 ```
 
-试验代码，出错都不管了。前三段变成：
+这是试验代码，返回的错误都没有检查。前三段变成：
 
 ```
 == 系统提示词里的技能 ==
@@ -257,7 +257,7 @@ Use the read tool to load a skill's file when the task matches its description.
 +  Write release notes from the git log.
 ```
 
-第一段的诊断变成两条：
+第一段的技能列表空了，和试验 2 一样只剩 `<skills>` 和 `</skills>`，诊断变成两条：
 
 ```
 加载时的诊断：
@@ -267,7 +267,7 @@ Use the read tool to load a skill's file when the task matches its description.
 
 我们的文件头解析是手写的，只认一行一个 `键: 值`。第 3 行的值是 `>`，第 4 行没有冒号，解析器报错，带着行号，整个技能被跳过。后面两段也跟着变了：第二段的假模型照样读到了文件，因为文件就在工作目录里，可真模型的提示词里已经没有这个技能，它不会知道要去读；第三段的 `/skill:release-notes` 找不到技能，原样发了出去。
 
-为什么不用一个完整的 YAML 解析器？这份教程只用 Go 的标准库，标准库里没有 YAML。技能的文件头只需要 `name` 和 `description` 两个字符串，一行一个够用了。写不出来的写法，报出是哪一行，总比悄悄解析成别的值好。改回去。
+为什么不用一个完整的 YAML 解析器？这份教程只用 Go 的标准库，标准库里没有 YAML。技能的文件头只需要 `name` 和 `description` 两个字符串，一行一个够用了。解析不了的写法，报出是哪一行，总比悄悄解析成别的值好。改回去。
 
 ### 试验 5：参数少给一个
 
@@ -283,7 +283,7 @@ Use the read tool to load a skill's file when the task matches its description.
 > /review 第 3 章
 模型收到的用户消息：
 检查第 3 章的 README，重点看。逐条列出问题和所在的行。
-参数像 shell 一样切开：第、3、章是 $1 到 $3，引号里的「错别字和链接」是一个参数 $4。
+参数像 shell 一样按空格切开，依次填进 $1 到 $9；一对引号里的字算一个参数，空格也留在里面。
 ```
 
 `$4` 没有对应的参数，就变成空字符串，「重点看」后面直接是句号。展开不会报错，也不会提醒你少了参数。再换成不加引号的 `/review 第 3 章 错别字 和 链接`：
@@ -292,7 +292,7 @@ Use the read tool to load a skill's file when the task matches its description.
 检查第 3 章的 README，重点看错别字。逐条列出问题和所在的行。
 ```
 
-这回是六个参数，`$4` 只拿到 `错别字`，后面的 `和`、`链接` 是 `$5`、`$6`，模板里没用到，就丢了。想让带空格的话成为一个参数，就加引号。最后一行说明文字是写死的，和这两次的命令对不上，不用管它。改回去。
+这回是六个参数，`$4` 只拿到 `错别字`，后面的 `和`、`链接` 是 `$5`、`$6`，模板里没用到，就丢了。想让带空格的话成为一个参数，就加引号。两次的最后一行都是同一句说明，它讲的是切分的规矩，不针对哪个命令。改回去。
 
 ### 试验 6：在交互模式里敲
 
@@ -460,7 +460,7 @@ var skillsDir = path.Join(".afz", "skills")
 var xmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
 ```
 
-`strings.NewReplacer` 接一串「旧、新」对，`Replace` 一次把它们全换掉。它上面的注释说了为什么不用标准库的 `xml.EscapeText`：那个函数连换行、制表符和引号也换成 `&#34;` 这样的数字写法，模型读起来不如原文顺。
+`strings.NewReplacer` 接一串「旧、新」对，`Replace` 一次把它们全换掉。它上面的注释说了为什么不用标准库的 `xml.EscapeText`：那个函数连换行、制表符和单引号也转义，换行成了 `&#xA;`，双引号写成 `&#34;` 这样的数字写法，模型读起来不如原文顺。
 
 `CreateAgentSession` 把 `SessionOptions.Skills` 传给 `BuildSystemPrompt`。系统提示词在会话建立时就定了，会话自己不去找技能，由调用方先 `LoadSkills` 再传进来。
 
@@ -596,7 +596,7 @@ go test ./harness -run 'TestExpandTemplate$' -v
 	}
 ```
 
-不在加载时把正文存起来，注释说了理由：你在会话中途改了 `SKILL.md`，下次 `/skill:` 用的就是新内容，和模型用 `read` 读到的一样。文件在加载之后被删了，这里返回一个错误，什么也不发。按这一系列的约定，Go 的 `error` 留给 harness 自己做不下去的情况：你要它展开技能，它展开不了，就不该悄悄把 `/skill:release-notes` 这串字发给模型。`TestAgentSessionSkillFileGoneIsAnError` 检查了这件事，模型一次也没被调用。
+不在加载时把正文存起来，注释说了理由：你在会话中途改了 `SKILL.md`，下次 `/skill:` 用的就是新内容，和模型用 `read` 读到的一样。文件在加载之后被删了，这里返回一个错误，什么也不发。Go 的 `error` 留给 harness 自己做不下去的情况：你要它展开技能，它展开不了，就不该悄悄把 `/skill:release-notes` 这串字发给模型。`TestAgentSessionSkillFileGoneIsAnError` 检查了这件事，模型一次也没被调用。
 
 读到之后，去掉文件头，拼成第三段看到的块：
 
@@ -630,7 +630,7 @@ go test ./harness -run 'TestExpandTemplate$' -v
 
 展开发生在第 5 章的 `Agent` 看到消息之前，后面的一切看到的都是展开后的文字：发给模型的请求，第 8 章写进会话文件的那一行，第 11 章估算的 token 数。以后改了模板，重开旧会话，看到的仍是当时展开出来的那句话。
 
-### 第 6 步：插话和排队的消息也展开
+### 第 6 步：插话和后续消息也展开
 
 第 7 章说过，运行中敲的一行不会开始新的运行，而是通过 `Steer` 插话，这一轮结束后送到。插话里敲 `/review 第 3 章`，该不该展开？我们先看看不展开会怎样。这是试验，`harness/agent_session.go` 的 `Steer` 里，把展开的那四行删掉：
 
@@ -663,7 +663,7 @@ FAIL
 
 测试里有一个模板 `fix`。第一个测试在模型运行时敲 `/fix 第3章`，模型收到的是 `/fix 第3章` 这几个字，不是模板的内容。第二个更隐蔽：第 7 章讲过，一次运行被中断以后，还没送到的插话会留着，和你的下一条消息一起发出。这时屏幕上明明没在运行，你敲的 `/fix 第3章` 走的却是插话那条路，同样没展开。同一个命令，展不展开取决于你看不见的队列状态，这说不过去。改回去。
 
-所以 `/名字` 不管什么时候敲都是同一个意思。`Steer` 和 `FollowUp` 都先展开再排队：
+所以 `/名字` 不管什么时候敲都是同一个意思。`FollowUp` 是第 7 章说过的后续消息，模型要停下时才送到；交互模式没有用它，可它和 `Steer` 一样是排进队列的话。两个都先展开再排队：
 
 ```go
 // Steer queues text for delivery after the current turn. It is expanded as in Prompt, so /name
@@ -725,7 +725,7 @@ var BuiltinCommands = []string{"quit", "tree", "branch", "compact", "skills", "p
 	}
 ```
 
-一个技能坏了，`afz` 照样启动，坏的那个在标准错误上留一行 `warning:`。目录本身读不了才算启动失败。然后 `Skills` 和 `Templates` 传进 `SessionOptions`。
+一个技能坏了，`afz` 照样启动，坏的那个在标准错误上留一行 `warning:`。只有目录或文件读不了、工作目录解析不了，才算启动失败。然后 `Skills` 和 `Templates` 传进 `SessionOptions`。
 
 `afz` 连真实模型的部分没有实际跑过。`TestRunLoadsSkillsAndTemplates` 用假模型检查了它：一个缺描述的技能和一个叫 `tree.md` 的模板，标准错误上各一行 `warning:`；系统提示词里有正常那个技能的路径；`-p "/review 第3章"` 发给模型的是展开后的文字。
 
@@ -773,7 +773,7 @@ ok  	afz/tools	7.116s
 
 **pi 选择了提示词里只放描述，理由是正文用到时再进上下文。** 文档开头就说，pi [列出每个技能的名字和描述，任务需要时才加载完整的说明](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/skills.md#L3)；启动时[把名字、描述和路径加进系统提示词，不加完整的说明](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/skills.md#L43)。代价也写了：[模型可能没去加载一个相关的技能，所以需要时用 `/skill:name` 强制](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/skills.md#L45)。关于描述，文档的建议是[写清技能做什么、什么时候用](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/skills.md#L37)，像「Helps with PDFs」这样的描述不够模型判断，试验 1 的 `Helps with stuff.` 就是这种。
 
-**pi 的技能目录有好几处，也不限于工作目录。** 项目级的是 [`.pi/skills/`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/package-manager.ts#L2730)，只在项目[受信任](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/package-manager.ts#L2701)时加载；还有 Agent Skills 规范的 `.agents/skills/`，[从工作目录一级级往上找，到 git 仓库的根为止](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/package-manager.ts#L538)。用户级的是 `~/.pi/agent/skills/`（[`getAgentDir`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/config.ts#L637) 加 [`skills`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/package-manager.ts#L2690)）和 [`~/.agents/skills/`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/package-manager.ts#L2700)，另外设置和包里还能写[显式的路径](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L473)。pi 能这样做，是因为它的 `read` 不限制路径：第 10 章对照过，它的路径[绝对路径原样解析](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/paths.ts#L150)，之后不检查在不在工作目录里；系统提示词里写的也是 [`SKILL.md` 的绝对路径](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L381)，家目录里的技能照样读得到。我们的 `read` 出不了工作目录，所以技能只能在工作目录里，路径也写成相对的。文档提醒，项目里的技能可以让模型运行脚本、改文件，[信任一个陌生项目之前先看看它的技能](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/skills.md#L65)；我们没有信任这一层，工作目录里的技能都会加载。
+**pi 的技能目录有好几处，也不限于工作目录。** 项目级的是 [`.pi/skills/`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/package-manager.ts#L2730)，和 Agent Skills 规范的 `.agents/skills/`，后者[从工作目录一级级往上找，到 git 仓库的根为止](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/package-manager.ts#L538)。两种都只在项目[受信任](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/package-manager.ts#L2701)时加载，不受信任时[往上找的那几层也不找](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/package-manager.ts#L2702)。用户级的是 `~/.pi/agent/skills/`（[`getAgentDir`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/config.ts#L637) 加 [`skills`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/package-manager.ts#L2690)）和 [`~/.agents/skills/`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/package-manager.ts#L2700)，另外设置和包里还能写[显式的路径](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L473)。pi 能这样做，是因为它的 `read` 不限制路径：第 10 章对照过，它的路径[绝对路径原样解析](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/paths.ts#L150)，之后不检查在不在工作目录里；系统提示词里写的也是 [`SKILL.md` 的绝对路径](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L381)，家目录里的技能照样读得到。我们的 `read` 出不了工作目录，所以技能只能在工作目录里，路径也写成相对的。文档提醒，项目里的技能可以让模型运行脚本、改文件，[信任一个陌生项目之前先看看它的技能](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/skills.md#L65)；我们没有信任这一层，工作目录里的技能都会加载。
 
 **pi 递归地找技能。** [一个目录里有 `SKILL.md` 就是技能的根，不再往下找；否则继续进子目录](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L164)，技能目录的根上直接放的 `.md` 文件[也能当技能](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L262)。我们只看 `.afz/skills/` 下一层的目录。重名时 pi 同样是[先找到的留下，记一条冲突](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L437)；谁先谁后按[优先级排序](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/package-manager.ts#L255)，项目级在用户级前面。
 
@@ -783,17 +783,17 @@ ok  	afz/tools	7.116s
 
 **pi 有 `disable-model-invocation`。** 文件头里写 [`disable-model-invocation: true`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L341)，这个技能就[不进系统提示词](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L359)，只能用 `/skill:名字` 调用。文档说它用于[只该通过命令使用的技能](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/skills.md#L53)。我们没有这个字段。
 
-**系统提示词里的那一段格式相同，pi 多一行说明。** 同样是 XML，同样的前两行和 `<available_skills>`。第三行是 [`Resolve relative paths against the skill's directory (parent of SKILL.md). Use absolute paths in tool calls.`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L372)：pi 的路径是绝对的，让模型在工具调用里也用绝对路径；我们的路径是相对工作目录的，没有这一行。转义时 pi [还转义单引号](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L396)。第二行随工具变：有 `read` 时说用 read，[只有 `bash` 时说用 bash](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L369)；[两个都没有时整段不放](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L174)。我们总写 read。
+**系统提示词里的那一段格式相同，pi 多一行说明。** 同样是 XML，同样的前两行和 `<available_skills>`。第三行是 [`Resolve relative paths against the skill's directory (parent of SKILL.md). Use absolute paths in tool calls.`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L372)：pi 的路径是绝对的，让模型在工具调用里也用绝对路径；我们的路径是相对工作目录的，没有这一行。转义时 pi [还转义单引号](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L396)。第二行随工具变：有 `read` 时说用 read，[只有 `bash` 时说用 bash](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L369)；两个都没声明、但其中一个能间接用到时，[整段照放，第二行不点工具的名字](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L371)；[两个都用不了时整段不放](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L174)。我们总写 read。
 
 **`/skill:` 展开的格式相同，读不到文件时 pi 原样发出。** 块的写法[一字不差](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2327)，只是路径和目录都是绝对路径，三个值也都不转义；参数接在空行后面，[找不到技能原样透传](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2322)。读文件失败时，pi [通过扩展的错误事件报出来，然后返回原文](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2329)，`/skill:名字` 这串字会发给模型；我们返回错误，什么也不发。
 
-**展开的顺序和时机相同。** pi 的 `prompt` 先[试扩展命令](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2186)，然后[先展开 `/skill:`，再展开模板](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2237)。插话和排队的消息也展开：`steer`、`followUp` 共用的那个函数里同样[先技能后模板](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2358)，注释写着[展开技能命令和提示词模板，碰到扩展命令报错](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2373)。交互模式里运行中敲的一行，pi [交给 `prompt` 并标明是插话](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3593)，走的也是这一套。
+**展开的顺序和时机相同。** pi 的 `prompt` 先[试扩展命令](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2186)，然后[先展开 `/skill:`，再展开模板](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2237)。插话和后续消息也展开：`steer`、`followUp` 共用的那个函数里同样[先技能后模板](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2358)，注释写着[展开技能命令和提示词模板，碰到扩展命令报错](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2373)。交互模式里运行中敲的一行，pi [交给 `prompt` 并标明是插话](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3593)，走的也是这一套。
 
 **pi 的模板占位符更多。** 除了 `$1`、`$@`、`$ARGUMENTS`，还有 [`${1:-默认值}`、`${@:-默认值}`、`${@:N}`、`${@:N:L}`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/prompt-templates.md#L40)；试验 5 里少给的 `$4`，在 pi 里可以写成 `${4:-正确性}`。数字不限一位，[`$10` 是第十个参数](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/prompt-templates.ts#L96)。同样是一次替换完，[参数里的 `$1` 不会再被替换](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/prompt-templates.ts#L89)。
 
 **pi 选择了引号只在参数开头才算数，理由是词里的撇号要保持原样。** 源码注释写着[引号只在一个参数的开头才开始引用，所以词里的撇号保持字面](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/prompt-templates.ts#L47)，文档举的例子是 [`doesn't`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/prompt-templates.md#L49)。我们照 shell 的规矩，引号在词中间也算，`/review doesn't work` 里的 `'` 会开始一段引号，一直到结尾。没有闭合的引号，pi [把引号当普通字符，从那里重新解析](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/prompt-templates.ts#L63)；引号里 `\"` 是一个字面的引号。模板描述的缺省值同样取第一个非空行的前 60 个字符，[截断时 pi 在后面加 `...`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/prompt-templates.ts#L159)，我们不加。
 
-**模板占了内置命令的名字，pi 不给诊断。** pi 只对[和内置命令重名的扩展命令给警告](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L836)。交互模式的提交处理先逐个比较内置命令，比如 [`/tree`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3496)，然后才交给 `prompt`，所以一个叫 `tree.md` 的模板在交互模式里运行不到。我们在加载时就跳过它，说一声。模板之间重名，pi [先到的留下，记一条冲突](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/resource-loader.ts#L1200)；我们的模板只来自一个目录，文件名不会重复。
+**模板占了内置命令的名字，pi 不给诊断。** pi 只对[和内置命令重名的扩展命令给警告](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L836)。交互模式的提交处理先逐个比较内置命令，然后才交给 `prompt`。比如 [`/compact` 带不带参数都先被拦下](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3522)，所以一个叫 `compact.md` 的模板在交互模式里运行不到。有的内置命令只拦完全相同的一行，比如 [`/tree`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3496)，`/tree 参数` 会交给 `prompt`，照常展开同名的模板。我们在加载时就跳过它，说一声。模板之间重名，pi [先到的留下，记一条冲突](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/resource-loader.ts#L1200)；我们的模板只来自一个目录，文件名不会重复。
 
 **pi 有 `/reload`。** 文档说会话中途改了技能或模板，[运行 `/reload`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/skills.md#L89)。我们没有，旁白 2 说了要重启的情况。
 
