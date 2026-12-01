@@ -137,44 +137,39 @@
       "told": false
     },
     "compact": {
-      "chapters": [],
+      "chapters": ["11-compaction"],
       "where": "第 11 章 · Harness",
       "title": "上下文压缩",
-      "solves": "对话超出窗口时摘要旧内容。",
+      "solves": "对话快满窗口时，把较早的对话交给模型写成一份摘要，以后的请求用摘要代替那一段。会话文件里多一条压缩记录，原来的记录一条不删。",
       "pi": "core/compaction/",
       "told": false
     },
     "retry": {
-      "chapters": [],
+      "chapters": ["12-retry"],
       "where": "第 12 章 · Harness",
       "title": "出错与重试",
-      "solves": "限流、断流、输出被截断。",
+      "solves": "限流和服务端出错，等一会儿再试，一次比一次等得久；额度用完不试；上下文溢出先压缩一次再试。撞上输出上限的回答，里面的工具调用一个都不执行。",
       "pi": "core/agent-session.ts",
       "told": false
     },
     "skills": {
-      "chapters": [],
+      "chapters": ["13-skills"],
       "where": "第 13 章 · Harness",
       "title": "技能与提示词模板",
-      "solves": "说明按需加载，不占上下文。",
+      "solves": "系统提示词里只放每个技能的名字、描述和路径，模型用得上再自己读正文。常敲的一段话写成模板，一个命令在发出之前展开。",
       "pi": "core/skills.ts、core/prompt-templates.ts",
       "told": false
     },
     "end": {
-      "chapters": [],
+      "chapters": ["14-beyond"],
       "where": "终章 · 只讲不写",
       "title": "地图上没写代码的部分",
-      "solves": "接别人写好的工具（MCP）、子 agent 和后台任务。",
-      "pi": "packages/mcp、packages/durable",
+      "solves": "接别人写好的工具（MCP），子 agent 和后台任务，让别的程序长期驱动 agent（RPC · SDK）：讲做什么、最小的做法和 pi 的做法，不写代码。",
+      "pi": "packages/mcp、examples/extensions/subagent、docs/rpc.md",
       "told": true
     }
   },
-  "planned": [
-    { "label": "第 11 章", "title": "上下文压缩" },
-    { "label": "第 12 章", "title": "出错与重试" },
-    { "label": "第 13 章", "title": "技能与提示词模板" },
-    { "label": "终章", "title": "地图上没写代码的部分" }
-  ],
+  "planned": [],
   "summaries": {
     "00-map": "这张图的每一块，和一条 prompt 在 pi 里走过的全过程。没有代码。",
     "01-messages": "把模型的回答拆成一串事件来读，写一个照台词回答的假模型。",
@@ -186,6 +181,10 @@
     "07-modes": "同一个会话接两种界面：一行一个事件的 JSON，和能插话、喊停的交互式终端。",
     "08-sessions": "每条消息追加一行，下次接着聊，还能从较早的记录换一条路走。",
     "09-extensions": "循环上开四个钩子，扩展不改核心就能加工具、拦调用。",
-    "10-sandbox": "文件工具出不了工作目录，或者整个放进容器；危险的命令执行之前先问你。"
+    "10-sandbox": "文件工具出不了工作目录，或者整个放进容器；危险的命令执行之前先问你。",
+    "11-compaction": "快满时把较早的对话换成一份摘要，原来的记录一条不删。",
+    "12-retry": "分清哪些失败值得再试：限流等一等再发，额度用完不试，溢出先压缩。",
+    "13-skills": "技能只把名字和描述放进系统提示词，用到时再读正文；模板一个命令就展开。",
+    "14-beyond": "MCP、多 agent、RPC · SDK、可观测性与评测、崩溃恢复：只讲不写，指到 pi 的源码。"
   }
 }

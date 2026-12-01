@@ -323,13 +323,13 @@ type homeLayer struct {
 
 // homeBlock is one block of the map. Class is its CSS classes:
 // "written", "todo" or "todo told", plus "on" while the card shows it.
-// Href is its chapter's page, empty while the chapter is not written.
+// Href is its chapter's page, empty while that chapter does not exist.
 type homeBlock struct {
 	Name, Mark, Key, Class, Href string
 }
 
 // homeCard is what the side card says about one map entry. Href and Picture are
-// empty while its chapters are not written.
+// empty while its chapters do not exist.
 type homeCard struct {
 	Where   string `json:"where"`
 	Title   string `json:"title"`
@@ -353,6 +353,7 @@ type notFoundPage struct {
 
 func newHomePage(siteMap Map, chapters []Chapter, openers map[string]string, description string) homePage {
 	written := siteMap.Written(chapters)
+	readable := siteMap.Readable(chapters)
 	order := map[string]int{}
 	for i, chapter := range chapters {
 		order[chapter.Dir] = i
@@ -368,10 +369,12 @@ func newHomePage(siteMap Map, chapters []Chapter, openers map[string]string, des
 	onMap := map[string]bool{}
 	for key, entry := range siteMap.Entries {
 		card := homeCard{Where: entry.Where, Title: entry.Title, Solves: entry.Solves, PI: entry.PI}
-		if written[key] {
+		if readable[key] {
 			first := entry.Chapters[0]
 			card.Href = first + "/"
 			card.Picture = openers[first]
+		}
+		if written[key] {
 			for _, dir := range entry.Chapters {
 				onMap[dir] = true
 			}
@@ -403,10 +406,11 @@ func newHomePage(siteMap Map, chapters []Chapter, openers map[string]string, des
 		home := homeLayer{Name: layer.Name, Note: layer.Note, Done: true}
 		for _, block := range layer.Blocks {
 			entry := siteMap.Entries[block.Key]
-			view := homeBlock{Name: block.Name, Mark: block.Mark, Key: block.Key, Class: "written"}
+			// A told block links to the chapter that describes it, but keeps its dotted outline.
+			view := homeBlock{Name: block.Name, Mark: block.Mark, Key: block.Key, Class: "written", Href: page.Data.Cards[block.Key].Href}
 			switch {
 			case written[block.Key]:
-				view.Href = page.Data.Cards[block.Key].Href
+				// stays "written"
 			case entry.Told:
 				view.Class = "todo told"
 			default:

@@ -73,19 +73,30 @@ func LoadMap(path string) (Map, error) {
 	return m, nil
 }
 
-// Written reports, per entry key, whether every chapter the entry lists is written.
-// An entry with no chapters is not written.
+// Written reports, per entry key, whether the entry's blocks are written: it is readable
+// and not told. A told entry stays told once its chapter exists, because that chapter
+// describes the blocks without coding them.
 func (m Map) Written(chapters []Chapter) map[string]bool {
-	exists := chapterDirs(chapters)
 	written := map[string]bool{}
+	for key, readable := range m.Readable(chapters) {
+		written[key] = readable && !m.Entries[key].Told
+	}
+	return written
+}
+
+// Readable reports, per entry key, whether every chapter the entry lists exists, so the
+// entry's card and blocks can link to it. An entry with no chapters is not readable.
+func (m Map) Readable(chapters []Chapter) map[string]bool {
+	exists := chapterDirs(chapters)
+	readable := map[string]bool{}
 	for key, entry := range m.Entries {
 		done := len(entry.Chapters) > 0
 		for _, dir := range entry.Chapters {
 			done = done && exists[dir]
 		}
-		written[key] = done
+		readable[key] = done
 	}
-	return written
+	return readable
 }
 
 // Check verifies the map data against the written chapters: every block has an
