@@ -60,7 +60,7 @@ func TestRunJSONReportsError(t *testing.T) {
 }
 
 func TestRunJSONWritesCompactionEnd(t *testing.T) {
-	faux := ai.NewFaux(text("第一答"), text("第二答"), text("## Goal\n摘要"), text("第三答"))
+	faux := ai.NewFaux(longText("第一答"), longText("第二答"), text("## Goal\n摘要"), text("第三答"))
 	s := newCompactingSession(t, faux, harness.CompactionSettings{ContextWindow: 50, ReserveTokens: 10, KeepRecentTokens: 1})
 	for _, prompt := range []string{"第一问", "第二问"} {
 		if err := s.Prompt(context.Background(), prompt); err != nil {

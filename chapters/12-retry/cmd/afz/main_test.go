@@ -385,8 +385,8 @@ func TestRunRejectsABadContextWindow(t *testing.T) {
 	}
 }
 
-func TestRunRejectsAWindowWithinTheReserve(t *testing.T) {
-	for _, value := range []string{"8000", "16384"} {
+func TestRunRejectsAWindowACompactionCannotGetUnder(t *testing.T) {
+	for _, value := range []string{"8000", "30000", "36384"} {
 		t.Run(value, func(t *testing.T) {
 			env := map[string]string{"AFZ_CONTEXT_WINDOW": value}
 			for k, v := range fullEnv {
@@ -397,7 +397,7 @@ func TestRunRejectsAWindowWithinTheReserve(t *testing.T) {
 			if code := run(context.Background(), []string{"-p", "你好"}, d); code != 1 {
 				t.Errorf("run returned %d, want 1", code)
 			}
-			want := `error: AFZ_CONTEXT_WINDOW must be larger than 16384 (the tokens kept free for the answer), got "` + value + "\"\n"
+			want := `error: AFZ_CONTEXT_WINDOW must be larger than 36384 (16384 kept free for the answer plus 20000 kept verbatim), got "` + value + "\"\n"
 			if stderr.String() != want {
 				t.Errorf("stderr is %q, want %q", stderr.String(), want)
 			}

@@ -369,7 +369,7 @@ func TestAgentSessionOverflowCompactsOnceAndRetries(t *testing.T) {
 
 	t.Run("compact and retry", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "s.jsonl")
-		faux := ai.NewFaux(answer("第一答"), answer("第二答"), failure(overflow), answer("## Goal\n摘要"), answer("第三答"))
+		faux := ai.NewFaux(longAnswer("第一答"), longAnswer("第二答"), failure(overflow), answer("## Goal\n摘要"), answer("第三答"))
 		var slept sleeps
 		s := retrySession(t, faux.Stream, openSession(t, path), retrySettings(&slept), window)
 		compactions := compactionEvents(s)
@@ -399,7 +399,7 @@ func TestAgentSessionOverflowCompactsOnceAndRetries(t *testing.T) {
 	})
 
 	t.Run("second overflow stays", func(t *testing.T) {
-		faux := ai.NewFaux(answer("第一答"), answer("第二答"), failure(overflow), answer("## Goal\n摘要"), failure(overflow), answer("不会用到"))
+		faux := ai.NewFaux(longAnswer("第一答"), longAnswer("第二答"), failure(overflow), answer("## Goal\n摘要"), failure(overflow), answer("不会用到"))
 		var slept sleeps
 		s := retrySession(t, faux.Stream, harness.InMemorySession(), retrySettings(&slept), window)
 		compactions := compactionEvents(s)
@@ -417,7 +417,7 @@ func TestAgentSessionOverflowCompactsOnceAndRetries(t *testing.T) {
 	})
 
 	t.Run("the next prompt may compact again", func(t *testing.T) {
-		faux := ai.NewFaux(answer("第一答"), answer("第二答"), failure(overflow), answer("摘要一"), answer("第三答"),
+		faux := ai.NewFaux(longAnswer("第一答"), longAnswer("第二答"), failure(overflow), answer("摘要一"), answer("第三答"),
 			failure(overflow), answer("摘要二"), answer("第四答"))
 		s := retrySession(t, faux.Stream, harness.InMemorySession(), retrySettings(&sleeps{}), window)
 		compactions := compactionEvents(s)
@@ -428,7 +428,7 @@ func TestAgentSessionOverflowCompactsOnceAndRetries(t *testing.T) {
 	})
 
 	t.Run("window 0", func(t *testing.T) {
-		faux := ai.NewFaux(answer("第一答"), answer("第二答"), failure(overflow), answer("不会用到"))
+		faux := ai.NewFaux(longAnswer("第一答"), longAnswer("第二答"), failure(overflow), answer("不会用到"))
 		s := retrySession(t, faux.Stream, harness.InMemorySession(), retrySettings(&sleeps{}), harness.CompactionSettings{})
 		compactions := compactionEvents(s)
 		promptAll(t, s, "第一问", "第二问", "第三问")

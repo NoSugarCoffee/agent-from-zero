@@ -207,9 +207,10 @@ func compactionSettings(getenv func(string) string) (harness.CompactionSettings,
 	if window == 0 {
 		return settings, nil
 	}
-	// At or below the reserve, the threshold is never above zero and every prompt would compact.
-	if window <= settings.ReserveTokens {
-		return harness.CompactionSettings{}, fmt.Errorf("AFZ_CONTEXT_WINDOW must be larger than %d (the tokens kept free for the answer), got %q", settings.ReserveTokens, getenv("AFZ_CONTEXT_WINDOW"))
+	// Otherwise the part kept verbatim alone is over the threshold, and every prompt would compact.
+	if minimum := settings.ReserveTokens + settings.KeepRecentTokens; window <= minimum {
+		return harness.CompactionSettings{}, fmt.Errorf("AFZ_CONTEXT_WINDOW must be larger than %d (%d kept free for the answer plus %d kept verbatim), got %q",
+			minimum, settings.ReserveTokens, settings.KeepRecentTokens, getenv("AFZ_CONTEXT_WINDOW"))
 	}
 	settings.ContextWindow = window
 	return settings, nil

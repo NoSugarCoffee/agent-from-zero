@@ -104,6 +104,8 @@ func TestCreateAgentSessionRejectsMissingOptions(t *testing.T) {
 		{"nil stream", harness.SessionOptions{Cwd: dir, Stream: nil, Session: session, Env: local}, "Stream"},
 		{"nil session", harness.SessionOptions{Cwd: dir, Stream: stream, Session: nil, Env: local}, "Session"},
 		{"nil env", harness.SessionOptions{Cwd: dir, Stream: stream, Session: session, Env: nil}, "Env"},
+		{"window within reserve plus kept", harness.SessionOptions{Cwd: dir, Stream: stream, Session: session, Env: local,
+			Compaction: harness.CompactionSettings{ContextWindow: 100, ReserveTokens: 60, KeepRecentTokens: 40}}, "ContextWindow 100 must be larger than ReserveTokens 60 plus KeepRecentTokens 40"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -898,7 +900,7 @@ func TestAgentSessionCancelDuringAutoCompactionStops(t *testing.T) {
 
 func TestAgentSessionSecondCompactionBuildsOnTheFirst(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.jsonl")
-	faux := ai.NewFaux(answer("第一答"), answer("第二答"), answer("第三答"), answer("摘要一"), answer("第四答"), answer("摘要二"))
+	faux := ai.NewFaux(longAnswer("第一答"), longAnswer("第二答"), answer("第三答"), answer("摘要一"), answer("第四答"), answer("摘要二"))
 	s := compactingSession(t, faux, openSession(t, path), keepLastTurn)
 	promptAll(t, s, "第一问", "第二问", "第三问")
 	if _, err := s.Compact(context.Background(), ""); err != nil {
@@ -955,4 +957,47 @@ func TestAgentSessionDoesNotCompactAgainRightAfter(t *testing.T) {
 	if got := lastMessage(faux.Calls()[len(faux.Calls())-1]); got != (ai.UserMessage{Text: "第四问"}) {
 		t.Errorf("the last request ends with %#v, want the fourth prompt, not a second summary request", got)
 	}
+}
+
+func TestAgentSessionRefusesACompactionThatDoesNotShrink(t *testing.T) {
+	long := answer("## Goal\n" + strings.Repeat("这份摘要比它要替换的对话还长。", 20))
+	t.Run("manual", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "s.jsonl")
+		faux := ai.NewFaux(answer("第一答"), answer("第二答"), long)
+		s := compactingSession(t, faux, openSession(t, path), keepLastTurn)
+		events := compactionEvents(s)
+		promptAll(t, s, "第一问", "第二问")
+		fileBefore, messagesBefore := readText(t, path), s.Messages()
+
+		if _, err := s.Compact(context.Background(), ""); !errors.Is(err, harness.ErrCompactionNotSmaller) {
+			t.Fatalf("Compact returned %v, want ErrCompactionNotSmaller", err)
+		}
+		if got := readText(t, path); got != fileBefore {
+			t.Errorf("the file changed:\n%s", got)
+		}
+		if got := s.Messages(); !reflect.DeepEqual(got, messagesBefore) {
+			t.Errorf("Messages() changed to %#v", got)
+		}
+		if got := events(); len(got) != 0 {
+			t.Errorf("subscriber saw %+v", got)
+		}
+	})
+
+	t.Run("automatic", func(t *testing.T) {
+		faux := ai.NewFaux(answer("第一答"), answer("第二答"), long, answer("第三答"))
+		s := compactingSession(t, faux, harness.InMemorySession(), harness.CompactionSettings{ContextWindow: 50, ReserveTokens: 10, KeepRecentTokens: 1})
+		events, failures := compactionEvents(s), failureEvents(s)
+		promptAll(t, s, "第一问", "第二问", "第三问")
+		if got := events(); len(got) != 0 {
+			t.Errorf("subscriber saw %+v", got)
+		}
+		// Like nothing to compact, it is no failure: the run goes on with the whole conversation.
+		if got := failures(); len(got) != 0 {
+			t.Errorf("subscriber saw failures %+v", got)
+		}
+		calls := faux.Calls()
+		if len(calls) != 4 || calls[3].Messages[0] != (ai.UserMessage{Text: "第一问"}) {
+			t.Errorf("the third prompt did not run on the whole conversation: %d calls", len(calls))
+		}
+	})
 }

@@ -895,6 +895,12 @@ func TestInteractiveConfirmQuestionsTakeTurns(t *testing.T) {
 	}
 }
 
+// longText is an answer far longer than a summary, so that compacting it saves room. It ends
+// with s, so the output can be waited for by s.
+func longText(s string) ai.AssistantMessage {
+	return text(strings.Repeat("这一句只是为了让回答足够长，", 20) + s)
+}
+
 // keepLastTurn keeps only the newest turn when compacting and never compacts on its own.
 var keepLastTurn = harness.CompactionSettings{ContextWindow: 0, ReserveTokens: 0, KeepRecentTokens: 1}
 
@@ -910,7 +916,7 @@ func (r *interactiveRun) twoTurns() int {
 var compactedLine = regexp.MustCompile(`\(已压缩：(\d+) → (\d+) tokens\)\n> $`)
 
 func TestInteractiveCompactCommand(t *testing.T) {
-	faux := ai.NewFaux(text("第一答"), text("第二答"), text("## Goal\n摘要"), text("第三答"))
+	faux := ai.NewFaux(longText("第一答"), longText("第二答"), text("## Goal\n摘要"), text("第三答"))
 	s := compactingSession(t, faux.Stream, keepLastTurn)
 	r := startInteractive(t, context.Background(), s)
 
@@ -991,7 +997,7 @@ func TestInteractiveInterruptStopsCompaction(t *testing.T) {
 }
 
 func TestInteractiveShowsAutoCompaction(t *testing.T) {
-	faux := ai.NewFaux(text("第一答"), text("第二答"), text("## Goal\n摘要"), text("第三答"))
+	faux := ai.NewFaux(longText("第一答"), longText("第二答"), text("## Goal\n摘要"), text("第三答"))
 	settings := harness.CompactionSettings{ContextWindow: 50, ReserveTokens: 10, KeepRecentTokens: 1}
 	r := startInteractive(t, context.Background(), compactingSession(t, faux.Stream, settings))
 
@@ -1101,7 +1107,7 @@ func TestInteractiveInterruptEndsTheRetryWait(t *testing.T) {
 
 func TestInteractiveShowsOverflowCompaction(t *testing.T) {
 	overflow := ai.AssistantMessage{StopReason: ai.StopReasonError, ErrorMessage: `openai: HTTP 400: {"error":{"code":"context_length_exceeded"}}`}
-	faux := ai.NewFaux(text("第一答"), text("第二答"), overflow, text("## Goal\n摘要"), text("第三答"))
+	faux := ai.NewFaux(longText("第一答"), longText("第二答"), overflow, text("## Goal\n摘要"), text("第三答"))
 	settings := harness.CompactionSettings{ContextWindow: 100000, ReserveTokens: 0, KeepRecentTokens: 1}
 	r := startInteractive(t, context.Background(), compactingSession(t, faux.Stream, settings))
 

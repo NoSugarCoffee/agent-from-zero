@@ -209,7 +209,7 @@ type overflowOutcome int
 
 const (
 	overflowCompacted    overflowOutcome = iota // the context is smaller; retry
-	overflowNotCompacted                        // off, nothing to compact, failed or cancelled
+	overflowNotCompacted                        // off, nothing to compact, not smaller, failed or cancelled
 	overflowPreempted                           // another run took over the session meanwhile
 )
 
@@ -226,7 +226,7 @@ func (s *AgentSession) compactForOverflow(ctx context.Context, here position) ov
 		return overflowCompacted
 	case s.moved(here) || errors.Is(err, agent.ErrBusy):
 		return overflowPreempted
-	case ctx.Err() == nil && !errors.Is(err, ErrNothingToCompact):
+	case ctx.Err() == nil && !errors.Is(err, ErrNothingToCompact) && !errors.Is(err, ErrCompactionNotSmaller):
 		s.emit(CompactionFailedEvent{Error: err.Error()})
 	}
 	return overflowNotCompacted

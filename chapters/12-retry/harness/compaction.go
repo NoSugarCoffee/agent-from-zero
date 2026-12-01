@@ -23,6 +23,9 @@ var DefaultCompactionSettings = CompactionSettings{ContextWindow: 128000, Reserv
 // ErrNothingToCompact is returned by Compact when the whole conversation fits in the part kept verbatim.
 var ErrNothingToCompact = errors.New("nothing to compact: the conversation is shorter than the part kept verbatim")
 
+// ErrCompactionNotSmaller is returned by Compact when the summary would not make the context smaller.
+var ErrCompactionNotSmaller = errors.New("compaction would not shrink the conversation: the summary is longer than what it replaces")
+
 // CompactionResult is the size of the context before and after a compaction, in estimated tokens.
 type CompactionResult struct{ TokensBefore, TokensAfter int }
 
@@ -209,8 +212,16 @@ type compactionPlan struct {
 	leafID       string // the compaction hangs here, if the leaf has not moved meanwhile
 	previous     string // the summary of the last compaction on the path; "" for none
 	summarize    []agent.AgentMessage
+	kept         []SessionEntry // the message entries from the cut on
 	firstKeptID  string
 	tokensBefore int
+}
+
+// tokensAfter estimates the context the plan leaves when summary replaces what it summarizes.
+func (p compactionPlan) tokensAfter(summary string, promptTokens int) int {
+	// Every kept entry comes before the new compaction entry, so all their usage is stale.
+	c := pathContext{compaction: &Compaction{Summary: summary, TokensBefore: p.tokensBefore}, entries: p.kept, stale: len(p.kept)}
+	return estimatePathContext(c, promptTokens)
 }
 
 // planCompaction cuts the context of the leaf; ok is false when there is nothing to summarize.
@@ -223,7 +234,7 @@ func (m *SessionManager) planCompaction(keepRecentTokens, promptTokens int) (pla
 	if !ok {
 		return compactionPlan{}, false
 	}
-	plan = compactionPlan{leafID: m.leafID, firstKeptID: c.entries[cut].ID, tokensBefore: estimatePathContext(c, promptTokens)}
+	plan = compactionPlan{leafID: m.leafID, kept: c.entries[cut:], firstKeptID: c.entries[cut].ID, tokensBefore: estimatePathContext(c, promptTokens)}
 	if c.compaction != nil {
 		plan.previous = c.compaction.Summary
 	}
