@@ -2,7 +2,7 @@
 
 第 6 章的 `afz -p` 是个闷葫芦：agent 读文件、改文件、跑命令的那段时间，屏幕上什么都没有，跑完才吐出一段回答。你想边跑边看它在干什么，想在它读文件的时候补一句，想喊停。另一边，你的编辑器插件和 CI 脚本也想盯着它跑，它们要的不是给人看的文字，是一行一行能解析的数据。给人看，给程序读，是不是得写两个 agent？
 
-不用。两边要的东西，第 5 章的 `Agent` 一直在往外发，就是事件。缺的只是把事件接到不同出口上的那一小段代码。这一章做完，你手里多出两种界面，加上第 6 章的一次性输出一共三种，它们用的是同一个 `AgentSession`。JSON 模式把每个事件写成一行 JSON，给程序读。交互模式一行一行读你的输入，边跑边显示，按 Ctrl+C 只打断这一次运行，不退出程序。代码已经写好了，先看给程序读的那一种：
+不用。两边要的东西，第 5 章的 `Agent` 一直在往外发，就是事件。缺的只是把事件接到不同出口上的那一小段代码，这样一段代码就是一种界面。这一章写两种界面，它们和第 6 章的 `afz -p` 接的是同一个会话。第一种叫 JSON 模式，把每个事件写成一行 JSON，给程序读。第二种叫交互模式，一行一行读你的输入，边跑边显示，按 Ctrl+C 只打断这一次运行，不退出程序。代码已经写好了，先看给程序读的那一种：
 
 ```
 cd chapters/07-modes
@@ -132,7 +132,7 @@ go run ./demo -i
 	})
 ```
 
-两处的 `s` 是同一种东西：第 6 章的 `harness.CreateAgentSession` 造出来的 `*harness.AgentSession`，工具、系统提示词、循环都在它里面。`RunJSON` 和 `RunInteractive` 就是两种界面，pi 管界面叫 mode，所以它们和第 6 章的 `RunPrint` 一起放在 `modes` 包里。界面对会话做的事只有几样：`Prompt` 发一句话，`Subscribe` 看事件，`Steer` 插话，`Abort` 喊停。
+两处的 `s` 是同一种东西：第 6 章的 `harness.CreateAgentSession` 造出来的 `*harness.AgentSession`，工具、系统提示词、循环都在它里面。`RunJSON` 和 `RunInteractive` 就是两种界面，pi 管界面叫 mode，所以它们和第 6 章的 `RunPrint` 一起放在 `modes` 包里。界面用到的会话方法不多：`Prompt` 发一句话，`Subscribe` 看事件，`Steer` 插话，`Abort` 喊停，再加上读对话的 `Messages`，和第 9 步要讲的 `HasQueuedMessages`、`Continue`。
 
 ## 动手试七次
 
@@ -663,7 +663,7 @@ JSON 模式简单，是因为它只有一条线：发问，等，结束。交互
 	}
 ```
 
-`select` 同时等着这六个 channel，哪个先有值就走哪个 `case`，做完回到 `for` 接着等。它一次只走一个 `case`，所以 `running` 这样的变量只有这个循环在读写，不用锁。往 `Out` 写字的也只有这个循环，一行 `[工具]` 不会写到一半被另一个 goroutine 的回答插进来。
+`select` 同时等着这六个 channel，哪个先有值就走哪个 `case`，做完回到 `for` 接着等。`running` 这样的变量只有这个循环所在的 goroutine 读写，别的 goroutine 只往 channel 里送值，碰不到它们，所以不用锁。往 `Out` 写字的也只有这个循环，一行 `[工具]` 不会写到一半被另一个 goroutine 的回答插进来。
 
 `events` 这个 channel 没有缓冲：监听器送一个事件，要等主循环把它接走才能返回。运行就这样被主循环一步一步牵着走，事件按顺序上屏。还有一个好处，一次运行的最后一个事件一定比它的 `runDone` 先到，轮到处理运行结束时，这次运行该显示的都已经显示了。
 
@@ -883,6 +883,11 @@ func (d *display) event(e agent.AgentEvent) {
 			if stopping {
 				return nil
 			}
+```
+
+先把状态改回闲着。运行返回了错误，就打一行 `[出错]`。前面因为 `/quit` 或取消 `ctx` 定下了要退出（`stopping`），这里就返回。剩下的是看队列：
+
+```go
 			// A line typed after the run's last look at its queues waits there;
 			// starting the next run at once is what keeps it from being lost.
 			queued := s.HasQueuedMessages()
@@ -899,7 +904,7 @@ func (d *display) event(e agent.AgentEvent) {
 			out.prompt()
 ```
 
-中间那个 `if` 里就是试验 7 注释掉的两行。运行结束时队列里还有话，说明有一行来晚了，循环没取到。这时不回提示符，马上用 `Continue` 再开一次运行，`continue` 回到 `for` 等它的事件。
+第一个 `if` 里就是试验 7 注释掉的两行。运行结束时队列里还有话，说明有一行来晚了，循环没取到。这时不回提示符，马上用 `Continue` 再开一次运行，`continue` 回到 `for` 等它的事件。
 
 条件里还有两项。`err == nil` 是说上一次运行确实跑了。`!endedBadly(...)` 是说它不是以出错或中断结束的：
 
@@ -912,7 +917,7 @@ func endedBadly(messages []ai.Message) bool {
 }
 ```
 
-出了错，或者被你喊了停，界面先停下来让你看到，不自己接着跑。这时队列里要是还有话，就打出试验 6 见过的那行 `(有插话还没送到，会和你的下一条消息一起发出)`，再打提示符。
+出了错，或者被你喊了停，界面先停下来让你看到，不自己接着跑。这时队列里要是还有话，就打出试验 6 见过的那行 `(有插话还没送到，会和你的下一条消息一起发出)`，再打提示符。输入已经结束（`!inputOpen`）时没人会再敲字，就不打提示符，直接返回，这是旁白 4 里管道输入的情况。
 
 `HasQueuedMessages` 和 `Continue` 是 `Agent` 的两个方法，在 `agent/agent.go`。`HasQueuedMessages` 上锁，看两个队列是不是都空。`Continue` 和 `Prompt` 是同一个函数的两种用法：
 
@@ -1014,7 +1019,7 @@ exit status 2
 
 `--mode` 只能和 `-p` 一起用，所以这里报了用法，`go run` 报告退出码是 2。
 
-Ctrl+C 在 `main` 里只接一次：
+`main` 一启动就用 `signal.Notify` 把 Ctrl+C 接到一个 channel 上，不管进哪个模式，用的都是这一个 channel：
 
 ```go
 	interrupts := make(chan os.Signal, 1)
@@ -1063,7 +1068,7 @@ ok  	afz/schema	3.615s
 ok  	afz/tools	7.782s
 ```
 
-`modes/interactive_test.go` 把交互模式的每一种行为都固定成了测试：一行输入得到回答，运行中的一行成为插话，Ctrl+C 打断运行而不退出，闲着时 Ctrl+C 退出，`/quit`，输入结束时等运行跑完，取消 `ctx`，来晚的一行不丢，工具和出错的显示，100 KB 的长行，插话后被中断，运行中 `/quit`，连按两次 Ctrl+C。每个测试等不到结果，5 秒就判失败，死锁不会让测试一直挂着。
+`modes/interactive_test.go` 给这一章讲到的交互模式的每一种行为都配了一个测试，一共 13 个。每个测试 5 秒等不到结果就判失败，死锁不会让测试一直挂着。
 
 ## 旁白
 
@@ -1149,7 +1154,7 @@ func marshalUnescaped(v any) ([]byte, error) {
 
 第 7 步的那一支，条件是 `!running || aborting`。后一半是说：已经喊过停，运行还没停下来，这时又来一个 Ctrl+C，`RunInteractive` 立刻返回，不等了。
 
-中断靠的是工具听 `ctx` 的话。第 6 章的四个工具都听，可工具是可以自己写的，写得不好的工具不理会取消，循环就一直等它。第一次 Ctrl+C 之后屏幕没反应，人会再按一次，这一次得让他出得去。
+中断靠的是工具听 `ctx` 的话。第 6 章的四个工具里，真正听的只有 `bash`：`ctx` 一取消，它就杀掉正在跑的命令。`read`、`write`、`edit` 拿到了 `ctx` 却不看它，好在读写一个文件很快就返回，中断照样来得及。可工具是可以自己写的，一个既不理会取消、又迟迟不返回的工具，会让循环一直等下去。第一次 Ctrl+C 之后屏幕没反应，人会再按一次，这一次得让他出得去。
 
 返回以后，那次运行的 goroutine 还活着，它的监听器还会往 `events` 里送事件，可主循环已经不在了，没人接。第 4 步跳过的那一支管的就是这个：`RunInteractive` 返回时关闭 `returned`，监听器在 `select` 里发现它关了，就不再等 `events`，事件直接丢掉。那个 goroutine 等工具自己返回时才结束。`TestInteractiveSecondInterruptReturnsWithoutWaiting` 用一个故意不理会取消的工具测这条路。
 
@@ -1184,9 +1189,9 @@ printf '你好\n' | go run ./demo -i
 
 **中断时，pi 把排着的话还给输入框。** pi 的 Escape 走的是 [`restoreQueuedMessagesToEditor`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L5023)：先清空两个队列，把里面的文字放回输入框，再中断。用户可以改一改再发，也可以删掉。试验 6 里我们没有输入框可放，就让它留在队列里，打一行字告诉你，下一条消息来时一起送。
 
-**运行中，pi 的 Enter 是插话，Alt+Enter 是后续消息。** pi 的输入框在会话运行时提交，[用的是 `streamingBehavior: "steer"`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3596)。[Alt+Enter 是另一个键位](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/keybindings.ts#L67)，它提交时[用的是 `"followUp"`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L4773)。排着的话[显示在输入框上方，前面标着 `Steering:` 或 `Follow-up:`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L5010)。我们的交互模式只接了插话，`AgentSession` 的 `FollowUp` 还没有界面用它。
+**运行中，pi 的 Enter 是插话，Alt+Enter 是后续消息。** pi 的输入框在会话运行时提交，[用的是 `streamingBehavior: "steer"`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3596)。[Alt+Enter 是另一个键位](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/keybindings.ts#L67)（Windows 和 WSL 上默认是 Ctrl+Q），它提交时[用的是 `"followUp"`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L4773)。排着的话[显示在输入框上方，前面标着 `Steering:` 或 `Follow-up:`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L5010)。我们的交互模式只接了插话，`AgentSession` 的 `FollowUp` 还没有界面用它。
 
-**运行结束后队列里还有话就接着跑，pi 把这件事放在会话里。** pi 的会话在 `agent.prompt` 返回之后进一个循环：[`_handlePostAgentRun` 返回真，就调用 `agent.continue()`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L1986)。这个函数的最后一行是[没被中断，而且 `agent.hasQueuedMessages()` 为真](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2099)，上面的注释说的正是试验 7 的情况：底层的循环在 `agent_end` 之前已经取空了队列，`agent_end` 的处理器里新排进来的消息需要一次新的运行。[被中断时它返回假](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2067)，不接着跑，和我们一样。[`hasQueuedMessages`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent.ts#L334) 看两个队列，[`continue()` 先取插话，没有才取后续消息](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent.ts#L403)，我们的 `HasQueuedMessages` 和 `Continue` 照的是这两个方法。不同在位置：我们把「接着跑」写在了交互模式里，pi 写在会话里，三种界面都用得上。因为一次 `agent_end` 之后还可能接着跑，pi 另有一个事件 [`agent_settled`，表示这次真的没有后续了](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/json.md#L48)。
+**运行结束后队列里还有话就接着跑，pi 把这件事放在会话里。** pi 的会话在 `agent.prompt` 返回之后进一个循环：[`_handlePostAgentRun` 返回真，就调用 `agent.continue()`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L1986)。这个函数的最后一行是[没被中断，而且 `agent.hasQueuedMessages()` 为真](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2099)，上面的注释说：底层的循环在 `agent_end` 之前已经取空了两个队列，`agent_end` 的处理器排进来的消息要一次新的运行才送得出去。注释说的是处理器自己排进来的消息；试验 7 里你敲的那一行落进的是同一个空当。[被中断时它返回假](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2067)，不接着跑，和我们一样。[`hasQueuedMessages`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent.ts#L334) 看两个队列，[`continue()` 先取插话，没有才取后续消息](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent.ts#L403)，我们的 `HasQueuedMessages` 和 `Continue` 照的是这两个方法。不同在位置：我们把「接着跑」写在了交互模式里，pi 写在会话里，三种界面都用得上。因为一次 `agent_end` 之后还可能接着跑，pi 另有一个事件 [`agent_settled`，表示这次真的没有后续了](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/json.md#L48)。
 
 **pi 还有 RPC 模式。** 它让 pi 作为[一个长期运行的子进程，被另一个程序控制](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/rpc.md#L3)：[命令从标准输入一行一行进来，响应和事件从标准输出一行一行出去](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/rpc/rpc-types.ts#L4)。事件和 JSON 模式[经过同一个 `toJsonEvent`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/rpc/rpc-mode.ts#L330)。[命令的类型定义](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/rpc/rpc-types.ts#L20)把它们分成十一类：提示（`prompt`、`steer`、`follow_up`、`abort` 都在这一类）、状态、模型、思考级别、队列模式、压缩、重试、bash、会话、消息、命令列表。我们没有做 RPC 模式。
 
