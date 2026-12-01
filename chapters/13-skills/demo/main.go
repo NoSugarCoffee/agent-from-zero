@@ -144,7 +144,7 @@ func run(interactive bool) error {
 	}
 	fmt.Println("模型收到的用户消息：")
 	fmt.Println(received(review))
-	fmt.Println("参数像 shell 一样切开：第、3、章是 $1 到 $3，引号里的「错别字和链接」是一个参数 $4。")
+	fmt.Println("参数像 shell 一样按空格切开，依次填进 $1 到 $9；一对引号里的字算一个参数，空格也留在里面。")
 	return nil
 }
 
