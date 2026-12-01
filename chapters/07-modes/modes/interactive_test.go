@@ -100,8 +100,9 @@ type interactiveRun struct {
 	done      chan error
 }
 
-// interactiveSession works in a directory holding a.txt (two lines) and long.txt (one line of 100 x).
-func interactiveSession(t *testing.T, stream ai.StreamFunc) *harness.AgentSession {
+// interactiveSession works in a directory holding a.txt (two lines) and long.txt (one line of 100 x),
+// with the coding tools and extra.
+func interactiveSession(t *testing.T, stream ai.StreamFunc, extra ...agent.Tool) *harness.AgentSession {
 	t.Helper()
 	dir := t.TempDir()
 	files := map[string]string{"a.txt": "第一行\n第二行\n", "long.txt": strings.Repeat("x", 100) + "\n"}
@@ -113,7 +114,7 @@ func interactiveSession(t *testing.T, stream ai.StreamFunc) *harness.AgentSessio
 	s, err := harness.CreateAgentSession(harness.SessionOptions{
 		Cwd:            dir,
 		Stream:         stream,
-		Tools:          tools.Coding(dir),
+		Tools:          append(tools.Coding(dir), extra...),
 		ContextCeiling: dir,
 	})
 	if err != nil {
@@ -483,4 +484,78 @@ func TestInteractiveLongLine(t *testing.T) {
 	if got := lastUserText(t, faux.Calls()[0]); got != line {
 		t.Errorf("model got a line of %d bytes, want %d", len(got), len(line))
 	}
+}
+
+func TestInteractiveSteeredLineSurvivesAnAbortedRun(t *testing.T) {
+	// The aborted call returns before taking a scripted answer, so the next run gets the first one.
+	faux := ai.NewFaux(text("两件事都回答"))
+	g := newGatedModel(faux, "1:start")
+	r := startInteractive(t, context.Background(), interactiveSession(t, g.Stream))
+
+	r.write("第一行\n")
+	r.waitReached(g, "1:start")
+	r.write("插话\n")
+	r.waitOutput("(已插话，这一轮结束后送到)\n", 0)
+	r.sendInterrupt()
+	held := r.waitOutput("(有插话还没送到，会和你的下一条消息一起发出)\n", r.waitOutput("[已中断]\n", 0))
+	r.waitOutput("> ", held)
+	r.write("新的一行\n")
+	r.waitOutput("两件事都回答\n", 0)
+	r.closeInput()
+	r.waitNil()
+
+	calls := faux.Calls()
+	if len(calls) != 1 {
+		t.Fatalf("model called %d times, want 1", len(calls))
+	}
+	sent := calls[0].Messages
+	got := []ai.Message{sent[len(sent)-2], sent[len(sent)-1]}
+	want := []ai.Message{ai.UserMessage{Text: "插话"}, ai.UserMessage{Text: "新的一行"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("request ends with %#v, want the steered line, then the new line", got)
+	}
+}
+
+func TestInteractiveQuitDuringRunAbortsAndReturns(t *testing.T) {
+	faux := ai.NewFaux(text("不会出现"))
+	g := newGatedModel(faux, "1:start")
+	r := startInteractive(t, context.Background(), interactiveSession(t, g.Stream))
+
+	r.write("讲个故事\n")
+	r.waitReached(g, "1:start")
+	r.write("/quit\n")
+	r.waitNil()
+
+	out := r.out.String()
+	if !strings.Contains(out, "[已中断]\n") || strings.Contains(out, "已插话") {
+		t.Errorf("Out is %q, want the run aborted and /quit not steered", out)
+	}
+	if n := len(faux.Calls()); n != 0 {
+		t.Errorf("model answered %d requests, want 0", n)
+	}
+}
+
+func TestInteractiveSecondInterruptReturnsWithoutWaiting(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	// The tool ignores cancellation, as a badly behaved one would; only the test ends it.
+	stuck := agent.NewTool("stuck", "Blocks until the test releases it.", []byte(`{"type":"object"}`),
+		func(ctx context.Context, args struct{}) (string, error) {
+			close(started)
+			<-release
+			return "released", nil
+		})
+	t.Cleanup(func() { close(release) })
+	faux := ai.NewFaux(ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "stuck", Arguments: []byte(`{}`)}))
+	r := startInteractive(t, context.Background(), interactiveSession(t, faux.Stream, stuck))
+
+	r.write("跑一下\n")
+	select {
+	case <-started:
+	case <-r.timeout.Done():
+		r.fail("the tool did not start within 5 seconds")
+	}
+	r.sendInterrupt()
+	r.sendInterrupt()
+	r.waitNil()
 }

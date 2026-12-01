@@ -92,8 +92,8 @@ func (c ToolCall) MarshalJSON() ([]byte, error) {
 }
 
 // marshalUnescaped is json.Marshal without HTML escaping. The encoder of the
-// outer value only compacts what a MarshalJSON method returns, so a <
-// written here would stay escaped even when the caller asked for no escaping.
+// outer value only compacts what a MarshalJSON method returns, so a "<" escaped
+// here as \u003c would stay escaped even when the caller asked for no escaping.
 func marshalUnescaped(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

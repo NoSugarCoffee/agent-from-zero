@@ -26,6 +26,7 @@ const (
 	promptMark    = "> "
 	quitCommand   = "/quit"
 	steeredNotice = "(已插话，这一轮结束后送到)"
+	heldNotice    = "(有插话还没送到，会和你的下一条消息一起发出)"
 	resultRunes   = 80 // how much of a tool result's first line is shown
 )
 
@@ -34,11 +35,23 @@ const (
 // One goroutine reads In and one listener forwards events; both only send into
 // channels. Everything else, the "is a run active" state and every write to
 // Out, belongs to the loop below, so no two decisions can race.
+//
+// A second Interrupt while the first abort is still in progress returns at once:
+// it is the way out when a tool ignores cancellation. The run's goroutine is then
+// still alive and ends whenever that tool returns; its remaining events are dropped.
 func RunInteractive(ctx context.Context, s *harness.AgentSession, opts InteractiveOptions) error {
 	// Unbuffered: the run waits until its event is shown. That keeps output in
 	// order, and every event of a run arrives before the run's result does.
 	events := make(chan agent.AgentEvent)
-	unsubscribe := s.Subscribe(func(e agent.AgentEvent) { events <- e })
+	// Closed on return, so a run left behind by a second Interrupt does not block on events forever.
+	returned := make(chan struct{})
+	defer close(returned)
+	unsubscribe := s.Subscribe(func(e agent.AgentEvent) {
+		select {
+		case events <- e:
+		case <-returned:
+		}
+	})
 	defer unsubscribe()
 
 	lines := make(chan string)
@@ -58,7 +71,13 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 	}
 	inputOpen := true
 	var inputErr error
-	stopping := false
+	// aborting: the active run was told to stop and has not ended yet.
+	// stopping: return as soon as it has.
+	aborting, stopping := false, false
+	abort := func() {
+		aborting = true
+		s.Abort()
+	}
 	cancelled := ctx.Done()
 
 	out.prompt()
@@ -72,11 +91,19 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 				if !running {
 					out.prompt()
 				}
+			case line == quitCommand && running:
+				stopping = true
+				abort()
+			case line == quitCommand:
+				return nil
 			case running:
 				s.Steer(line)
 				out.line(steeredNotice)
-			case line == quitCommand:
-				return nil
+			case s.HasQueuedMessages():
+				// Lines steered into a run that then failed are still queued; through
+				// the same queue they reach the model before this one, in typed order.
+				s.Steer(line)
+				start(s.Continue)
 			default:
 				start(func(ctx context.Context) error { return s.Prompt(ctx, line) })
 			}
@@ -91,10 +118,10 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 			}
 
 		case <-opts.Interrupt:
-			if !running {
+			if !running || aborting {
 				return nil
 			}
-			s.Abort()
+			abort()
 
 		case <-cancelled:
 			// A closed Done channel is always ready; nil stops the select from spinning on it.
@@ -103,13 +130,13 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 				return nil
 			}
 			// The run's context derives from ctx, so the run is already ending aborted.
-			stopping = true
+			aborting, stopping = true, true
 
 		case e := <-events:
 			out.event(e)
 
 		case err := <-runDone:
-			running = false
+			running, aborting = false, false
 			if err != nil {
 				out.line("[出错] " + err.Error())
 			}
@@ -118,12 +145,16 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 			}
 			// A line typed after the run's last look at its queues waits there;
 			// starting the next run at once is what keeps it from being lost.
-			if err == nil && !endedBadly(s.Messages()) && s.HasQueuedMessages() {
+			queued := s.HasQueuedMessages()
+			if err == nil && !endedBadly(s.Messages()) && queued {
 				start(s.Continue)
 				continue
 			}
 			if !inputOpen {
 				return inputErr
+			}
+			if queued {
+				out.line(heldNotice)
 			}
 			out.prompt()
 		}

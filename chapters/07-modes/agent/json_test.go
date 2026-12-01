@@ -93,14 +93,34 @@ func TestMarshalEventExactLines(t *testing.T) {
 }
 
 func TestMarshalEventDoesNotEscapeHTML(t *testing.T) {
-	data, err := agent.MarshalEvent(agent.MessageEnd{Message: ai.AssistantMessage{
-		Content:    []ai.AssistantContent{ai.TextContent{Text: "a < b && c"}},
-		StopReason: ai.StopReasonStop,
-	}})
-	if err != nil {
-		t.Fatalf("MarshalEvent returned %v", err)
+	cases := []struct {
+		name  string
+		event agent.AgentEvent
+		want  string
+	}{
+		{
+			"message_end",
+			agent.MessageEnd{Message: ai.AssistantMessage{
+				Content:    []ai.AssistantContent{ai.TextContent{Text: "a < b && c"}},
+				StopReason: ai.StopReasonStop,
+			}},
+			`"text":"a < b && c"`,
+		},
+		{
+			"message_update",
+			agent.MessageUpdate{AssistantEvent: ai.EventTextDelta{ContentIndex: 0, Delta: "a < b && c"}},
+			`"delta":"a < b && c"`,
+		},
 	}
-	if !strings.Contains(string(data), `"text":"a < b && c"`) {
-		t.Errorf("got %s, want the raw < and &", data)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			data, err := agent.MarshalEvent(c.event)
+			if err != nil {
+				t.Fatalf("MarshalEvent returned %v", err)
+			}
+			if !strings.Contains(string(data), c.want) {
+				t.Errorf("got %s, want the raw < and &", data)
+			}
+		})
 	}
 }

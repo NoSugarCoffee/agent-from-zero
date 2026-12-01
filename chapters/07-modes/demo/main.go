@@ -82,12 +82,14 @@ func maskPath(stream ai.StreamFunc, dir string) ai.StreamFunc {
 }
 
 func runInteractive(dir string) error {
-	model := &slowModel{answers: []ai.AssistantMessage{
-		ai.FauxMessage(ai.TextContent{Text: "你好！我是离线的演示模型，回答都是写好的。趁我还在说，输入一行试试插话，或者按 Ctrl+C 打断我。"}),
-		ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "read", Arguments: []byte(`{"path":"hello.sh"}`)}),
-		ai.FauxMessage(ai.TextContent{Text: "看过了：hello.sh 只有一行 echo hello，运行它会打印 hello。"}),
-		ai.FauxMessage(ai.TextContent{Text: "写好的回答用完了，下一句从头开始。输入 /quit 退出。"}),
-	}}
+	model := &slowModel{
+		answers: []ai.AssistantMessage{
+			ai.FauxMessage(ai.TextContent{Text: "你好！我是离线的演示模型，回答都是写好的。趁我还在说，输入一行试试插话，或者按 Ctrl+C 打断我。"}),
+			ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "read", Arguments: []byte(`{"path":"hello.sh"}`)}),
+			ai.FauxMessage(ai.TextContent{Text: "写好的回答用完了，下一句从头开始。输入 /quit 退出。"}),
+		},
+		afterTool: ai.FauxMessage(ai.TextContent{Text: "看过了：hello.sh 只有一行 echo hello，运行它会打印 hello。"}),
+	}
 	s, err := newSession(dir, model.Stream)
 	if err != nil {
 		return err
@@ -103,19 +105,25 @@ func runInteractive(dir string) error {
 	})
 }
 
-// slowModel answers with its scripted messages in turn, starting over after the
-// last, and waits 40 ms before every event.
+// slowModel answers with its scripted answers in turn, starting over after the
+// last, and waits 40 ms before every event. A request that ends with a tool
+// result gets afterTool instead, so an aborted tool call cannot leave the
+// answer about its result to the next prompt.
 type slowModel struct {
-	mu      sync.Mutex
-	next    int
-	answers []ai.AssistantMessage
+	mu        sync.Mutex
+	next      int
+	answers   []ai.AssistantMessage
+	afterTool ai.AssistantMessage
 }
 
 func (m *slowModel) Stream(ctx context.Context, req ai.Context) iter.Seq[ai.AssistantEvent] {
-	m.mu.Lock()
-	answer := m.answers[m.next%len(m.answers)]
-	m.next++
-	m.mu.Unlock()
+	answer := m.afterTool
+	if _, ok := req.Messages[len(req.Messages)-1].(ai.ToolResultMessage); !ok {
+		m.mu.Lock()
+		answer = m.answers[m.next%len(m.answers)]
+		m.next++
+		m.mu.Unlock()
+	}
 	events := ai.NewFaux(answer).Stream(ctx, req)
 	return func(yield func(ai.AssistantEvent) bool) {
 		for e := range events {

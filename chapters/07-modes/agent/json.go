@@ -15,12 +15,22 @@ func MarshalEvent(e AgentEvent) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	data, err := encodeUnescaped(wire)
+	if err != nil {
+		return nil, fmt.Errorf("agent: encode %s event: %w", e.Type(), err)
+	}
+	return data, nil
+}
+
+// encodeUnescaped is json.Marshal without HTML escaping and without the
+// encoder's trailing newline. Events carry code and shell output, where a "<"
+// escaped as \u003c would only get in a reader's way.
+func encodeUnescaped(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
-	// Events carry code and shell output, where < for < would only get in a reader's way.
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(wire); err != nil {
-		return nil, fmt.Errorf("agent: encode %s event: %w", e.Type(), err)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
 	}
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
@@ -38,8 +48,10 @@ type messageWire struct {
 }
 
 type messageUpdateWire struct {
-	Type           string `json:"type"`
-	AssistantEvent any    `json:"assistantEvent"` // one of the four assistant event wires below
+	Type string `json:"type"`
+	// Encoded from one of the four assistant event wires below: their shapes
+	// differ, so only their encoding has a single type.
+	AssistantEvent json.RawMessage `json:"assistantEvent"`
 }
 
 type turnEndWire struct {
@@ -96,7 +108,7 @@ func eventWire(e AgentEvent) (any, error) {
 	case MessageEnd:
 		return messageWire{Type: e.Type(), Message: e.Message}, nil
 	case MessageUpdate:
-		update, err := assistantEventWire(e.AssistantEvent)
+		update, err := encodeAssistantEvent(e.AssistantEvent)
 		if err != nil {
 			return nil, err
 		}
@@ -122,12 +134,12 @@ func eventWire(e AgentEvent) (any, error) {
 	return nil, fmt.Errorf("agent: MarshalEvent has no encoding for %T", e)
 }
 
-// assistantEventWire keeps only the delta: the message so far is in Partial,
+// encodeAssistantEvent keeps only the delta: the message so far is in Partial,
 // and repeating it in every update would make the stream quadratic in size.
-func assistantEventWire(e ai.AssistantEvent) (any, error) {
+func encodeAssistantEvent(e ai.AssistantEvent) (json.RawMessage, error) {
 	switch e := e.(type) {
 	case ai.EventTextDelta:
-		return deltaWire{Type: "text_delta", ContentIndex: e.ContentIndex, Delta: e.Delta}, nil
+		return encodeUnescaped(deltaWire{Type: "text_delta", ContentIndex: e.ContentIndex, Delta: e.Delta})
 	case ai.EventToolCallStart:
 		// The start event carries no call of its own; the partial holds its id and name.
 		if e.ContentIndex < 0 || e.ContentIndex >= len(e.Partial.Content) {
@@ -139,11 +151,11 @@ func assistantEventWire(e ai.AssistantEvent) (any, error) {
 			return nil, fmt.Errorf("agent: toolcall_start content index %d holds %T, not a tool call",
 				e.ContentIndex, e.Partial.Content[e.ContentIndex])
 		}
-		return toolCallStartWire{Type: "toolcall_start", ContentIndex: e.ContentIndex, ID: call.ID, ToolName: call.Name}, nil
+		return encodeUnescaped(toolCallStartWire{Type: "toolcall_start", ContentIndex: e.ContentIndex, ID: call.ID, ToolName: call.Name})
 	case ai.EventToolCallDelta:
-		return deltaWire{Type: "toolcall_delta", ContentIndex: e.ContentIndex, Delta: e.Delta}, nil
+		return encodeUnescaped(deltaWire{Type: "toolcall_delta", ContentIndex: e.ContentIndex, Delta: e.Delta})
 	case ai.EventToolCallEnd:
-		return toolCallEndWire{Type: "toolcall_end", ContentIndex: e.ContentIndex, ToolCall: e.ToolCall}, nil
+		return encodeUnescaped(toolCallEndWire{Type: "toolcall_end", ContentIndex: e.ContentIndex, ToolCall: e.ToolCall})
 	}
 	// The loop wraps only the four events above in message_update; start, done
 	// and error become message_start and message_end.
