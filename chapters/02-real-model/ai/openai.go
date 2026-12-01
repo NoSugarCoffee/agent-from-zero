@@ -2,13 +2,16 @@ package ai
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"iter"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -206,13 +209,12 @@ type openAIStream struct {
 	content    []AssistantContent
 	usage      Usage
 	started    bool
-	openCall   int // content index of the tool call still receiving arguments, or -1
-	openIndex  int // the wire "index" of that call
+	calls      map[int]int // wire "index" -> content index, for every tool call not ended yet
 	finishWire string
 }
 
 func parseOpenAIStream(ctx context.Context, body io.Reader, yield func(AssistantEvent) bool) {
-	s := &openAIStream{openCall: -1}
+	s := &openAIStream{calls: map[int]int{}}
 	for data, err := range readSSE(body) {
 		if ctx.Err() != nil {
 			yield(EventError{Message: abortedMessage(s.content)})
@@ -304,13 +306,10 @@ func (s *openAIStream) apply(chunk openAIChunk, yield func(AssistantEvent) bool)
 		return false
 	}
 	s.finishWire = choice.FinishReason
-	return s.endToolCall(yield)
+	return s.endToolCalls(yield)
 }
 
 func (s *openAIStream) applyText(delta string, yield func(AssistantEvent) bool) bool {
-	if !s.endToolCall(yield) {
-		return false
-	}
 	last := len(s.content) - 1
 	if last < 0 {
 		s.content = append(s.content, TextContent{})
@@ -325,38 +324,43 @@ func (s *openAIStream) applyText(delta string, yield func(AssistantEvent) bool) 
 	return yield(EventTextDelta{ContentIndex: last, Delta: delta, Partial: s.snapshot()})
 }
 
+// applyToolCall adds one tool_calls item. Items of several calls can interleave,
+// so every call stays open until finish_reason.
 func (s *openAIStream) applyToolCall(wireIndex int, id, name, arguments string, yield func(AssistantEvent) bool) bool {
-	if s.openCall < 0 || wireIndex != s.openIndex {
-		if !s.endToolCall(yield) {
-			return false
-		}
+	index, ok := s.calls[wireIndex]
+	if !ok {
 		s.content = append(s.content, ToolCall{ID: id, Name: name})
-		s.openCall, s.openIndex = len(s.content)-1, wireIndex
-		if !yield(EventToolCallStart{ContentIndex: s.openCall, Partial: s.snapshot()}) {
+		index = len(s.content) - 1
+		s.calls[wireIndex] = index
+		if !yield(EventToolCallStart{ContentIndex: index, Partial: s.snapshot()}) {
 			return false
 		}
 	}
+	call := s.content[index].(ToolCall)
+	// Usually only the first item carries the id and the name, but some endpoints send them later.
+	call.ID, call.Name = cmp.Or(call.ID, id), cmp.Or(call.Name, name)
+	call.Arguments = append(call.Arguments, arguments...)
+	s.content[index] = call
 	if arguments == "" {
 		return true
 	}
-	call := s.content[s.openCall].(ToolCall)
-	call.Arguments = append(call.Arguments, arguments...)
-	s.content[s.openCall] = call
-	return yield(EventToolCallDelta{ContentIndex: s.openCall, Delta: arguments, Partial: s.snapshot()})
+	return yield(EventToolCallDelta{ContentIndex: index, Delta: arguments, Partial: s.snapshot()})
 }
 
-// endToolCall closes the open tool call, if any. It returns false when the consumer stopped.
-func (s *openAIStream) endToolCall(yield func(AssistantEvent) bool) bool {
-	if s.openCall < 0 {
-		return true
+// endToolCalls ends every open tool call in content order. It returns false when the consumer stopped.
+func (s *openAIStream) endToolCalls(yield func(AssistantEvent) bool) bool {
+	open := slices.Sorted(maps.Values(s.calls))
+	clear(s.calls)
+	for _, index := range open {
+		call := s.content[index].(ToolCall)
+		if len(call.Arguments) == 0 {
+			call.Arguments = json.RawMessage("{}")
+			s.content[index] = call
+		}
+		end := ToolCall{ID: call.ID, Name: call.Name, Arguments: bytes.Clone(call.Arguments)}
+		if !yield(EventToolCallEnd{ContentIndex: index, ToolCall: end, Partial: s.snapshot()}) {
+			return false
+		}
 	}
-	index := s.openCall
-	s.openCall = -1
-	call := s.content[index].(ToolCall)
-	if len(call.Arguments) == 0 {
-		call.Arguments = json.RawMessage("{}")
-		s.content[index] = call
-	}
-	end := ToolCall{ID: call.ID, Name: call.Name, Arguments: bytes.Clone(call.Arguments)}
-	return yield(EventToolCallEnd{ContentIndex: index, ToolCall: end, Partial: s.snapshot()})
+	return true
 }
