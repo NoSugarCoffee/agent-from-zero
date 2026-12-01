@@ -1,6 +1,6 @@
 # 第 11 章 上下文压缩：对话装不下的时候
 
-聊得越久，模型记得越多吗？它其实什么都不记。第 4 章的循环每次请求都把整段对话从头发一遍，模型靠这一遍才知道前面说过什么。而一次请求能装的长度有上限，叫上下文窗口（context window），按 token 计。编程助手读一个文件，整个文件就进了对话，聊上一下午，窗口迟早会满。满了，接口就拒绝这次请求。
+聊得越久，模型记得越多吗？它其实什么都不记。第 4 章的循环每次请求都把整段对话从头发一遍，模型靠这一遍才知道前面说过什么。而一次请求能装的长度有上限，叫上下文窗口（context window），按 token 计。编程助手读一个文件，整个文件就进了对话，聊上一下午，窗口迟早会满。满了，接口就拒绝这次请求，比如 OpenAI 回的是 `Your input exceeds the context window of this model`，出处在最后的对照 pi 里。
 
 这一章让会话在快满的时候自己腾地方：估算现在有多满，把较早的对话交给模型写成一份摘要，以后的请求用摘要代替那一段。会话文件里多写一条压缩记录，原来的记录一条不删。做完，你手里有会话的 `Compact` 方法、交互模式的 `/compact` 命令，以及每次开始运行前的自动压缩。代码已经写好了，先跑起来：
 
@@ -56,7 +56,7 @@ Compact：458 → 295 tokens。会话文件新增的一行：
 
 ## 一起读这三段
 
-demo 在临时目录里放了两个文件：`a.txt` 是周一的十二项安排，`b.txt` 是周二的十二项。模型是第 1 章的假模型，台词写死，它报告的用量也是按字数算出来的，所以每个数字都能手算核对。
+demo 在临时目录里放了两个文件：`a.txt` 是周一的十二项安排，`b.txt` 是周二的十二项。模型是第 1 章的假模型，台词写死，它报告的用量也是按字数算出来的，下面会说它怎么数，所以这些数字都能对着算出来。
 
 还有一处安排要先说。系统提示词里写着工作目录（第 6 章），临时目录的路径每台机器不一样，长度一变，提示词的 token 数就变，后面所有数字都跟着变。所以 demo 告诉模型的工作目录是 `/work`，和第 10 章一样。假模型只用 `a.txt` 这样的相对路径，文件照样在真实的临时目录里读到。
 
@@ -64,7 +64,7 @@ demo 在临时目录里放了两个文件：`a.txt` 是周一的十二项安排�
 
 第一段先聊三轮：读 `a.txt` 再回答，读 `b.txt` 再回答，最后总结一句。10 条消息，估算 458 个 token。
 
-token 是模型数文字的单位，一个 token 大约是一个英文单词的一部分。我们没有分词器，怎么知道 458？其实是模型告诉我们的。每次回答都带着用量（usage）：这次请求输入了多少 token，回答输出了多少。最后那次请求输入 452，回答输出 6，加起来 458，正好是「把这 10 条消息再发一次」的大小。真接口的用量由它的分词器数出来；假模型的用量按字符数除以 4 算，所以这里的 6 是那句 24 个字的回答除以 4。
+token 是模型数文字的单位，一个 token 大约是一个英文单词的一部分。我们没有分词器，怎么知道 458？其实是模型告诉我们的。每次回答都带着用量（usage）：这次请求输入了多少 token，回答输出了多少。最后那次请求输入 452，回答输出 6，加起来 458，正好是「把这 10 条消息再发一次」的大小。真接口的用量由它的分词器数出来；假模型的用量按字符数除以 4 算，所以这里的 6 是那句 24 个字的回答除以 4。它数输入时只数系统提示词和各条消息的文字，两次 `read` 调用不算：系统提示词 231，加上 10 条消息按字数估的 237，是 468，比 458 多出的 10 就是那两次调用。
 
 再加一句话，模型还没见过它，没有用量可用，只能估：28 个字符除以 4，向上取整是 7，总共 465。也就是说，估算 = 最后一次的用量 + 它后面每条消息的字符数 / 4。
 
@@ -72,7 +72,7 @@ token 是模型数文字的单位，一个 token 大约是一个英文单词的�
 
 第二段换一个会话，同样聊三轮，然后调用 `Compact`。压缩前模型收到 10 条消息，压缩后只剩 3 条。
 
-后两条是最后一轮的原文：问「两个文件合起来说了什么」和它的回答。这个会话的 `KeepRecentTokens` 设成了 1，意思是至少原样留下最近 1 个 token 的消息；切分点只落在用户消息上，所以留下的是整整最后一轮。第 1 到 8 条被模型写成了一份摘要，就是会话文件新增那一行里的 `summary`：四个小节 `## Goal`、`## Progress`、`## Key Decisions`、`## Next Steps`。
+后两条是最后一轮的原文：问「两个文件合起来说了什么」和它的回答。demo 给这个会话的设置是 `KeepRecentTokens: 1`，意思是至少原样留下最近 1 个 token 的消息；切分点只落在用户消息上，所以留下的是整整最后一轮。第 1 到 8 条被模型写成了一份摘要，就是会话文件新增那一行里的 `summary`：四个小节 `## Goal`、`## Progress`、`## Key Decisions`、`## Next Steps`。
 
 摘要放在哪？压缩后的第 1 条，一条用户消息，第一行是 `The conversation history before this point was compacted into the following summary:`，后面跟着用 `<summary>` 包起来的摘要，demo 只印了第一行。
 
@@ -88,7 +88,7 @@ token 是模型数文字的单位，一个 token 大约是一个英文单词的�
 
 回答之后的估算是 133，这回是假模型报告的真实用量。对一下：压缩后 125，加上「先做哪个？」2 个 token，再加回答 6 个，正好 133。压缩后的估算和模型随后数出来的对上了。133 也低于 160，要是还有第四句，它发出去前不用再压缩。
 
-最后是会话树（第 8 章的 `RenderTree`）。记录 5 是压缩记录，挂在 4 和 6 之间，前面四条都还在树上。它的 `firstKeptEntryId` 是 3，所以第三句发出去时，模型看到的是摘要、记录 3 和 4、再加第三句。被摘要掉的是周一那条长回答，所以省得多。
+最后是会话树（第 8 章的 `RenderTree`）。记录 5 是压缩记录，挂在 4 和 6 之间，前面四条都还在树上。树上看不出哪些原样留下了；按 `KeepRecentTokens: 1`，留下的是最后一轮，记录 3 和 4，所以第三句发出去时，模型看到的是摘要、记录 3 和 4、再加第三句。被摘要掉的是周一那条长回答，所以省得多。
 
 ## 动手试九次
 
@@ -531,7 +531,7 @@ type Compaction struct {
 
 `pathLocked(entry.ParentID)` 是从根到这条记录的父记录的路径，`FirstKeptEntryID` 必须是其中一条。别的分支上的记录也不行：从这条压缩记录往回走，永远走不到它。
 
-`RenderTree` 遇到压缩记录，印成 `<id> compaction: <摘要的前 30 个字>`，demo 第三段和试验 7 的树里都有。`Branch` 也可以落在压缩记录上。
+`RenderTree` 遇到压缩记录，印成 `<id> compaction: <摘要的前 30 个字>`，demo 第三段和试验 7 的树里都有。`Branch` 也可以落在压缩记录上：以它为叶子，对话就是它的摘要加上保留段，和压缩刚做完时一样。
 
 ### 第 3 步：从路径拼出对话（`BuildContext`）
 
@@ -667,7 +667,7 @@ func (CompactionEndEvent) Type() string { return "compaction_end" }
 
 `Reason` 是 `manual`（`/compact`）或 `threshold`（到了阈值）。`CompactionFailedEvent` 只有一个 `Error` 字段，`Type()` 返回 `compaction_failed`。代价是什么？凡是对事件做类型分支的地方，都可能收到不认识的事件。交互模式和 demo 的 `switch` 不认识的就不管；`agent.MarshalEvent` 遇到不认识的返回错误，所以 JSON 模式改用 `harness/event.go` 的 `MarshalEvent`，它先编码这两个事件，别的交给 `agent.MarshalEvent`。
 
-事件怎么送到订阅者手里？`Agent` 只给它自己的订阅者发它自己的事件，所以 `AgentSession` 自己也记一份订阅者名单。`Subscribe` 两边都登记：
+事件怎么送到订阅者手里？`Agent` 只给它自己的订阅者发它自己的事件，所以 `AgentSession` 自己也记一份订阅者名单。`harness/agent_session.go` 的 `Subscribe` 两边都登记：
 
 ```go
 	sub := &sessionListener{listener: listener}
@@ -722,7 +722,7 @@ func (CompactionEndEvent) Type() string { return "compaction_end" }
 
 这一段在 `saveMu` 里，就是第 9 章保证文件写入顺序的那把锁。等摘要的时候有运行开始了，或者叶子挪了（别的调用往会话里存了消息），摘要描述的就不是现在这条路了，不写。都没变，就 `AppendCompaction`，再用 `SetMessages` 把 `Agent` 的对话换成新的 `BuildContext()`，最后 `emit` 一个 `compaction_end`，带着前面估好的 `TokensBefore` 和 `TokensAfter`。
 
-这两个数都来自 `estimatePathContext`，试验 5 拆过它：
+这两个数都来自 `harness/compaction.go` 的 `estimatePathContext`，试验 5 拆过它：
 
 ```go
 	messages := c.messages()
@@ -812,7 +812,7 @@ func (CompactionEndEvent) Type() string { return "compaction_end" }
 
 print 模式（`modes/print.go`）的 `RunPrint` 多一个参数 `errOut`，`afz` 传标准错误。自动压缩成功写一行 `auto-compaction: A → B tokens`，失败写 `auto-compaction failed: …`，都写到标准错误，标准输出里仍然只有回答，拿 `-p` 的输出去用的脚本不会读到多出来的字。JSON 模式改用 `harness.MarshalEvent`，事件照线上格式写一行。
 
-`afz`（`cmd/afz/main.go`）的 `compactionSettings` 从 `DefaultCompactionSettings` 出发：
+`afz`（`cmd/afz/main.go`）的 `compactionSettings` 从 `DefaultCompactionSettings` 出发，它定义在 `harness/compaction.go`：
 
 ```go
 var DefaultCompactionSettings = CompactionSettings{ContextWindow: 128000, ReserveTokens: 16384, KeepRecentTokens: 20000}
@@ -850,9 +850,9 @@ ok  	afz/tools	6.312s
 
 ### 旁白 1：字符数除以 4 有多准
 
-`ai.EstimateTokens` 按字符数除以 4，这个比例来自英文：一个 token 平均三四个英文字母。中文不是这样，一个汉字往往就占一个 token 上下，这样估出来会偏小。所以它只用来估「最后一次用量之后」的那一小段，大头靠模型报告的用量。
+`ai.EstimateTokens` 按字符数除以 4，这个比例是照英文定的。中文每个字合多少 token，要看模型用的分词器，不一定合这个比例，估出来和真实的可能差得不少。所以它只用来估「最后一次用量之后」的那一小段，大头靠模型报告的用量。
 
-这里还有一处不精确：真接口的用量里包括工具的说明（第 3 章的参数 schema），我们估系统提示词时没算它们。假模型也不算，所以 demo 的数字对得上；接上真模型，没有用量可用的那一刻（刚压缩完），估算会比真实的小一些。阈值留出的 16384 个 token 盖得住这点误差，现在知道有这么回事就够了。
+这里还有一处不精确：真接口的用量里包括工具的说明（第 3 章的参数 schema），我们估系统提示词时没算它们。假模型也不算，所以 demo 的数字对得上；接上真模型，没有用量可用的那一刻（刚压缩完），估算会比真实的小一些，少算的部分会挤占留给回答的空间。现在知道有这么回事就够了。
 
 ### 旁白 2：为什么不在一轮中间切
 
@@ -862,9 +862,7 @@ ok  	afz/tools	6.312s
 
 ### 旁白 3：demo 的窗口有多小
 
-demo 为了让你聊几句就看见压缩，窗口设得极小：第三段 180，交互模式 380，系统提示词就占了 70 和 231。交互模式里压缩一次只撑两句，试验 7 里第五、七、九句前各压缩一次。真实的窗口是 128000，阈值 111616，压缩后留下两万个 token 的原文，加上几百个 token 的摘要和系统提示词，离阈值还远，压缩一次能撑很久。
-
-这两个窗口也满足第 9 步的规则：`KeepRecentTokens` 是 1，`ReserveTokens` 是 20，窗口只要大于 21。规则只保证保留段本身不过阈值；摘要会不会比它替换的还长，规则管不了，那是 `ErrCompactionNotSmaller` 的事。
+demo 为了让你聊几句就看见压缩，窗口设得极小：第三段 180，交互模式 380，系统提示词就占了 70 和 231。交互模式里压缩一次只撑两句。`afz` 默认的窗口是 128000，阈值 111616，压缩后留下两万个 token 的原文，加上几百个 token 的摘要和系统提示词，离阈值还远，压缩一次能撑很久。
 
 ## 对照 pi
 
@@ -876,7 +874,7 @@ demo 为了让你聊几句就看见压缩，窗口设得极小：第三段 180�
 
 **过期的用量 pi 也不信。** [`estimateProjectedContextTokens`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L227) 的注释是[不信任最近一次编辑或压缩前记下的用量](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L226)：用量所在的记录早于最近的压缩记录时，[整段改用估算，系统消息也估进去](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L256)。pi 的压缩前估算 [`tokensBefore`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L886) 就用它。这和试验 5 的两处修正是同一个想法。
 
-**切分点：pi 能切在助手消息上，也就是一轮中间。** pi 的合法切分点 [`isCutPointMessage`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L353) 包括用户消息和助手消息，[工具结果不行](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L362)，文档写的是[永远不切在工具结果上，它们要和调用待在一起](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/compaction.md#L136)。切分从最新的往回累加，够了 `keepRecentTokens` 就[取这个位置或它后面最近的合法切分点](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L818)。切点不是一轮的开头时，[`isSplitTurn`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L857) 为真。文档解释了为什么要这样：通常切在两次用户消息之间，[一段超过了 `keepRecentTokens`，才切在里面的助手消息上](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/compaction.md#L104)，这时[生成两份摘要再合并](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/compaction.md#L124)：一份是更早的历史，一份是被切开的这一轮的前半段，用专门的[提示词](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L931)，合并时中间加一行 [`Turn Context (split turn)`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L1020)。这就是旁白 2 说的那种很长的一轮。我们只切在用户消息上，少了这份摘要，也就处理不了一轮本身太长的情况。
+**切分点：pi 能切在助手消息上，也就是一轮中间。** pi 的合法切分点 [`isCutPointMessage`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L353) 包括用户消息和助手消息，[工具结果不行](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L362)，文档写的是[永远不切在工具结果上，它们要和调用待在一起](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/compaction.md#L136)。切分从最新的往回累加，够了 `keepRecentTokens` 就[取这个位置或它后面最近的合法切分点](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L815)。切点不是一轮的开头时，[`isSplitTurn`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L857) 为真。文档解释了为什么要这样：通常切在两次用户消息之间，[一段超过了 `keepRecentTokens`，才切在里面的助手消息上](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/compaction.md#L104)，这时[生成两份摘要再合并](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/compaction.md#L124)：一份是更早的历史，一份是被切开的这一轮的前半段，用专门的[提示词](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L931)，合并时中间加一行 [`Turn Context (split turn)`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L1020)。这就是旁白 2 说的那种很长的一轮。我们只切在用户消息上，少了这份摘要，也就处理不了一轮本身太长的情况。
 
 **摘要的提示词比我们的长，小节更多。** pi 的 [`SUMMARIZATION_PROMPT`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L509) 要求 `Goal`、`Constraints & Preferences`、`Progress`（下分 `Done`、`In Progress`、`Blocked`）、`Key Decisions`、`Next Steps`、`Critical Context` 六节，每节给出格式，结尾要求[原样保留文件路径、函数名和错误信息](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L540)。系统提示词 [`SUMMARIZATION_SYSTEM_PROMPT`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/utils.ts#L162) 要它只输出摘要，不接着聊、不回答对话里的问题。我们的四节是从中挑出来的，提示词也短得多。
 
@@ -890,7 +888,7 @@ demo 为了让你聊几句就看见压缩，窗口设得极小：第三段 180�
 
 **摘要消息的前缀逐字相同。** pi 的 [`COMPACTION_SUMMARY_PREFIX`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/messages.ts#L11) 就是 `The conversation history before this point was compacted into the following summary:` 加 `<summary>`，后缀是 `</summary>`；`convertToLlm` 把 `compactionSummary` [转成一条用户消息](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/messages.ts#L185)。
 
-**压缩记录多几个字段。** pi 的 [`CompactionEntry`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L91) 有 `summary`、`firstKeptEntryId`、`tokensBefore`，还有扩展自用的 `details`（文件列表就存在这里）、写摘要花掉的 `usage`、扩展提供摘要时的 `fromHook`，以及压缩时的系统提示词 `systemMessage`。[`appendCompaction`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1283) 和我们一样挂在叶子下面。重建对话的 [`buildContextEntries`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L476) 也是取路径上最后一条压缩记录，[接上从 `firstKeptEntryId` 起的记录](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L503)，再接上压缩之后的。不同的是 pi 不在加载时检查 `firstKeptEntryId`：路上找不到它时，压缩前的记录一条都不接。原始记录 pi 也都留着，文档说[省略的原始记录仍然存着](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/compaction.md#L83)。
+**压缩记录多几个字段。** pi 的 [`CompactionEntry`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L91) 有 `summary`、`firstKeptEntryId`、`tokensBefore`，还有扩展自用的 `details`（文件列表就存在这里）、写摘要花掉的 `usage`、扩展提供摘要时的 `fromHook`，以及压缩时的系统提示词 `systemMessage`。[`appendCompaction`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1283) 和我们一样挂在叶子下面。重建对话的 [`buildContextEntries`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L476) 也是取路径上最后一条压缩记录，[接上从 `firstKeptEntryId` 起的记录](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L503)，再接上压缩之后的。不同的是 pi 不在加载时检查 `firstKeptEntryId`：路上找不到它时，压缩前的记录一条都不接。原始记录 pi 也都留着：[`appendCompaction`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1282) 只是在叶子下面追加一条，写入时[把它加到已有的记录后面](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1205)，不删任何一条。
 
 **pi 没有我们那两条检查。** pi 读压缩设置时只要求 `reserveTokens`、`keepRecentTokens` [是非负整数](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/settings-manager.ts#L868)，不拿它们和窗口比，所以不挡「窗口不大于两者之和」的设置。压缩时 pi [先写下压缩记录](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3021)，[然后才估压缩后的大小](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3024)，交给事件报告，不和压缩前比，摘要比原文长也照样记下。防止接连压缩，pi 靠的是另外两处：自动检查时[跳过比最近一次压缩还早的回答](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3137)，不让过期的用量再触发一次；路径上最后一条已经是压缩记录时，[`prepareCompaction` 不再准备新的压缩](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L865)。
 
