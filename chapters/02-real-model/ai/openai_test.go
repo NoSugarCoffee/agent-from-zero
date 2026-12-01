@@ -318,6 +318,66 @@ data: [DONE]
 	}
 }
 
+func TestOpenAITextBetweenToolCallDeltas(t *testing.T) {
+	body := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c0","function":{"name":"read","arguments":"{\"a\":"}}]}}]}
+
+data: {"choices":[{"delta":{"content":"hi"}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1}"}}]}}]}
+
+data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`
+	got := eventLines(drain(t, NewOpenAI(sseServer(t, body)), context.Background(), userRequest()))
+	want := []string{
+		"start",
+		"toolcall_start 0",
+		`toolcall_delta 0 "{\"a\":"`,
+		`text_delta 1 "hi"`,
+		`toolcall_delta 0 "1}"`,
+		`toolcall_end 0 c0 read {"a":1}`,
+		"done toolUse",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("events:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestOpenAIErrorWithToolCallsOpen(t *testing.T) {
+	open := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c0","function":{"name":"read","arguments":"{\"a\":"}},{"index":1,"id":"c1","function":{"name":"ls","arguments":"{\"b\":"}}]}}]}
+
+`
+	tests := []struct {
+		name, body, messagePrefix string
+	}{
+		{"stream cut", open, errStreamCut},
+		{"malformed chunk", open + "data: {oops\n\n", `openai: malformed stream chunk "{oops"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			events := drain(t, NewOpenAI(sseServer(t, tt.body)), context.Background(), userRequest())
+			for _, e := range events {
+				if _, ok := e.(EventToolCallEnd); ok {
+					t.Errorf("got %+v, want no EventToolCallEnd", e)
+				}
+			}
+			last, ok := events[len(events)-1].(EventError)
+			if !ok {
+				t.Fatalf("last event is %T, want EventError", events[len(events)-1])
+			}
+			if !strings.HasPrefix(last.Message.ErrorMessage, tt.messagePrefix) || last.Message.StopReason != StopReasonError {
+				t.Errorf("message = %+v", last.Message)
+			}
+			calls := last.Message.ToolCalls()
+			if len(calls) != 2 || string(calls[0].Arguments) != `{"a":` || string(calls[1].Arguments) != `{"b":` {
+				t.Errorf("tool calls = %+v, want c0 {\"a\": and c1 {\"b\":", calls)
+			}
+		})
+	}
+}
+
 func TestOpenAIReplayEvents(t *testing.T) {
 	tests := []struct {
 		name    string

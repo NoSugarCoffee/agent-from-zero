@@ -552,7 +552,7 @@ type openAIStream struct {
 	return yield(EventToolCallDelta{ContentIndex: index, Delta: arguments, Partial: s.snapshot()})
 ```
 
-编号和工具名一般只在一个调用的第一个分片里有，注释说的是例外：有的接口晚一点才发。`cmp.Or` 返回两个参数里第一个不是空字符串的那个，所以已经有的编号不会被后来的空字符串盖掉，还空着的会被晚到的填上。第 1 章说过，参数在路上的时候解析不了，所以这里只管往后接字节，不解析。顺序还是第 1 章那条规矩：先改 `content`，紧接着发宣布这次改动的事件，`Partial` 里永远不会有读的一方没见过的东西。
+编号和工具名一般只在一个调用的第一个分片里有，注释说的是例外：有的接口晚一点才发。`cmp.Or` 返回两个参数里第一个不是空字符串的那个，所以已经有的编号不会被后来的空字符串盖掉，还空着的会被晚到的填上。第 1 章说过，参数在路上的时候解析不了，所以这里只管往后接字节，不解析。顺序还是第 1 章那条规矩：先改 `content`，紧接着发宣布这次改动的事件。只有一个例外：晚到的编号或工具名要是跟着空参数来，这一截没有事件可发，读的一方要到下一个事件的 `Partial` 里才看到它，最晚在 `toolcall_end` 里。
 
 `endToolCalls` 给还开着的调用收尾：
 
@@ -727,7 +727,7 @@ pi 的模型层 `packages/ai` 也接 OpenAI 的 Chat Completions，但它要接�
 
 Anthropic 这边，一个工具调用什么时候开始、什么时候结束，接口自己会说；OpenAI 这边只有 `index`，一个调用的参数什么时候到齐，接口不说，只能等 `finish_reason`，这就是旁白 1 里收尾要等到最后的来历。其余 8 种接口只列名字：`mistral-conversations`、`openai-responses`、`azure-openai-responses`、`openai-codex-responses`、`bedrock-converse-stream`、`google-generative-ai`、`google-vertex`、`pi-messages`。
 
-**工具调用的增量，pi 不急着收尾。** pi 的 OpenAI 实现按 `index` 把工具调用记在[一张表里](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L405)，`index` 查不到时再按编号查。新来的一截参数接到表里对应的那个调用上，同时[边收边解析](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L585)，解析靠的是 [`ToolCallArgumentsStream`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/streaming-json.ts#L452)，所以半截参数里已经能读到的字段，界面就能先显示。所有的块等流读完了才[一起收尾](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L602)，发出各自的 `toolcall_end`。这样交错着来的分片也拼得对。源码没有写为什么选这种写法。我们的 `calls` 和 pi 的 [`toolCallBlocksByIndex`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L331) 是同一个做法，为的也是旁白 1 那件事：一截参数接到哪个调用上，只看它带的 `index`，不看它排在第几。我们没有按编号查的那一步，收尾也早一点，在 `finish_reason` 那一行，不等流读完。
+**工具调用的增量，pi 不急着收尾。** pi 的 OpenAI 实现按 `index` 把工具调用记在[一张表里](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L405)，`index` 查不到时再按编号查。新来的一截参数接到表里对应的那个调用上，同时[边收边解析](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L585)，解析靠的是 [`ToolCallArgumentsStream`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/streaming-json.ts#L452)，所以半截参数里已经能读到的字段，界面就能先显示。所有的块等流读完了才[一起收尾](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L602)，发出各自的 `toolcall_end`。这样交错着来的分片也拼得对。源码没有写为什么选这种写法。我们的 `calls` 和 pi 的 [`toolCallBlocksByIndex`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L331) 是同一个做法。我们这样做，为的是旁白 1 那件事：一截参数接到哪个调用上，只看它带的 `index`，不看它排在第几。我们没有按编号查的那一步，收尾也早一点，在 `finish_reason` 那一行，不等流读完。
 
 **结束原因和截断。** pi 的 [`mapStopReason`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L1505) 比我们的表多认几个值：`end` 也算 `stop`，`function_call` 也算 `toolUse`，`content_filter` 翻成带说明的 `error`，其余的值都翻成 `error`，说明里写着原值。流读完了没见过 `finish_reason`，它也当出错，说法是 [`Stream ended without finish_reason`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L622)，和试验 2 是同一个判断。喊停也一样走 `ctx` 这样的路：它把调用方的 `signal` [交给 HTTP 请求](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L292)，出错时[看 `signal` 有没有被喊停](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L633)，决定结束原因是 `aborted` 还是 `error`。
 

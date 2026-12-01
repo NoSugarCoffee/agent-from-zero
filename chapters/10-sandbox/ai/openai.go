@@ -205,9 +205,10 @@ func streamOpenAI(ctx context.Context, cfg OpenAIConfig, req Context, yield func
 	parseOpenAIStream(ctx, resp.Body, yield)
 }
 
-// openAIStream builds the assistant message from chunks. Content only changes
-// right before the event that announces the change, so a Partial never holds
-// anything the consumer has not seen.
+// openAIStream builds the assistant message from chunks. Content changes right
+// before the event that announces the change, so a Partial holds nothing the
+// consumer has not seen. The exception is an id or name that arrives late with
+// no arguments: it first shows in the next event's Partial and at toolcall_end.
 type openAIStream struct {
 	content    []AssistantContent
 	usage      Usage
