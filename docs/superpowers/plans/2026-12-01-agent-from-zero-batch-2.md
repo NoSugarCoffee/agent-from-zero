@@ -1200,6 +1200,8 @@ a.txt
   - 工具表是 `SessionOptions.Tools` 接上扩展注册的工具，系统提示词按这个完整的表生成。两个工具同名（不管来自哪里）时 `CreateAgentSession` 返回错误，写明名字。两条命令同名同理。
   - `Agent` 的四个钩子由会话提供：`ConvertToLLM` 是 `harness.ConvertToLLM`；`TransformContext` 依次经过每个 `OnContext` 处理器；`BeforeToolCall` 依次问每个 `OnToolCall` 处理器，第一个返回 `Block` 的说了算，后面的不再问；`AfterToolCall` 让结果依次经过每个 `OnToolResult` 处理器。
   - `OnEvent` 处理器像订阅者一样收到每个事件，排在存盘之后。
+  - 处理器 panic 不能带走进程：`OnToolCall`、`OnToolResult` 的 panic 由循环变成出错的工具结果；`OnContext` 的处理器 panic 时被跳过，消息原样交给下一个；`OnEvent` 的处理器 panic 时只丢掉这一个事件。后两种都通过 `UI.Notify("extension handler failed: <panic 的值>")` 报出来。
+  - 工厂函数返回之后再调用注册方法，不起作用。
   - 没有 `BindUI` 时，处理器拿到的 `HasUI` 为假，`UI.Notify` 什么都不做。
 - `Prompt` 的文字以 `/` 开头时：`/` 后到第一个空格之前是命令名，其余去掉首尾空白是参数。有这条命令就运行它并返回它的错误，不请求模型；没有就把整段文字当作普通提示词。
 - `RunBash`：用 `tools.RunCommand` 在会话的工作目录里执行，没有超时；`Output` 是 `TruncateTail` 之后的输出；消息用 `Agent.AppendMessage` 加进对话，并存进会话文件。
