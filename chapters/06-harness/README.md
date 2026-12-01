@@ -93,7 +93,11 @@ demo 先建了一个临时目录，往里放两个文件：`AGENTS.md`，内容�
 
 第三段只有一行：`hello.sh 打印一行：你好`。
 
-这一段用的是另一个会话，问的是「hello.sh 会打印什么？」。假模型照台词先调了一次 `bash`，再回答。可屏幕上既没有 `[工具]` 也没有 `[结果]`，只有最后那句回答。这种用法叫一次性输出，pi 叫它 print 模式：问一句，等 agent 把活干完，只打印最后一条回答的文字，然后退出。它是给脚本和管道用的，所以标准输出里除了答案什么都没有。函数名是 `RunPrint`，命令行里就是 `afz -p "..."`。
+这一段用的是另一个会话，问的是「hello.sh 会打印什么？」。假模型照台词先调了一次 `bash`，再回答。可屏幕上既没有 `[工具]` 也没有 `[结果]`，只有最后那句回答。
+
+这种用法叫一次性输出：问一句，等 agent 把活干完，只打印最后一条回答的文字，然后退出。它是给脚本和管道用的，所以标准输出里除了答案什么都没有。
+
+pi 管它叫 print 模式，所以我们的函数叫 `RunPrint`，命令行上的开关是 `-p`。
 
 那答案没出来怎么办？脚本看退出码，试验 6 让它失败一次。
 
@@ -520,21 +524,7 @@ func ruleLines(tools []agent.Tool) string {
 </rules>
 ```
 
-`<tools>` 剩两行，`<rules>` 里讲 `edit` 和 `write` 的那一条也跟着不见了。第二段是：
-
-```
-== 改一个文件，再运行它 ==
-[工具] read {"path":"hello.sh"}
-[结果] echo hello
-[工具] edit {"path":"hello.sh","oldText":"hello","newText":"你好"}
-[出错] Tool edit not found
-[工具] bash {"command":"sh hello.sh"}
-[结果] hello
-[回答] 改好了，运行输出是：你好
-hello.sh 现在是：echo hello
-```
-
-假模型照台词去调 `edit`，拿到第 3 章的出错结果 `Tool edit not found`，文件没改，`sh hello.sh` 打印的还是 `hello`。假模型是照着台词才去调的。可要是提示词里还留着「小改动用 edit」那一条，真模型就是被我们自己的话带着去调一个不存在的工具了。改回去（`git checkout demo/main.go`）。
+`<tools>` 剩两行，`<rules>` 里讲 `edit` 和 `write` 的那一条也跟着不见了。第二段里，台词中的那次 `edit` 拿到的是第 3 章的出错结果 `Tool edit not found`。假模型是照着台词才去调的。可要是提示词里还留着「小改动用 edit」那一条，真模型就是被我们自己的话带着去调一个不存在的工具了。改回去（`git checkout demo/main.go`）。
 
 `ruleLines` 最后两条规矩，回答简洁、写清文件路径，和工具无关，总是在。`projectContext` 给每份说明文件套一层 `<project_instructions path="...">`，并去掉文件末尾的空白，没有贴。
 
@@ -579,7 +569,7 @@ const (
 	}
 ```
 
-它交回这一行的前 50 KB，并把 `PartialLine` 设成 true，告诉调用它的工具「这一行是切开的」。中间那个小循环在往回退：`utf8.RuneStart` 报告一个字节是不是某个字的第一个字节，不是就再退一格，免得一刀切在一个汉字的 3 个字节中间。
+它交回这一行的前 50 KB，并把 `PartialLine` 设成 true，告诉调用它的工具「这一行是切开的」。中间那个小循环在往回退：`utf8.RuneStart` 报告一个字节是不是某个字的第一个字节，不是就再退一格，免得一刀切在一个汉字的 3 个字节中间。`TruncateTail` 也有这个分支，方向相反：最后一行自己就超过 50 KB 时，它交回这一行的最后 50 KB。
 
 交回的 `Truncation` 除了留下的文字，还记着原文一共多少行（`TotalLines`）、留下的是第几行到第几行（`FirstLine`、`LastLine`）。工具拿这几个数写末尾那行说明。测试在 `tools/truncate_test.go`：
 
@@ -641,7 +631,7 @@ type readArgs struct {
 			}
 ```
 
-`lastShown` 是交回去的最后一行的行号。只要它不是文件的最后一行，就加这句说明，被上限截住的和被 `limit` 拦住的都一样。试验 4 里它是 `[Showing lines 1-2000 of 3000. Use offset=2001 to continue.]`，模型下一次带着 `"offset":2001` 再调，就读到剩下的一千行。`offset` 要是超过了文件的行数，`read` 报错，马上就试。
+`lastShown` 是交回去的最后一行的行号。只要它不是文件的最后一行，就加这句说明，被上限截住的和被 `limit` 拦住的都一样。试验 4 里它是 `[Showing lines 1-2000 of 3000. Use offset=2001 to continue.]`，模型下一次带着 `"offset":2001` 再调，就读到剩下的一千行。交回的是切开的半行时，`read` 另加一句说明，说第几行超过了 50 KB、只给了它的前 50 KB，剩下的用 `bash` 去读。`offset` 要是超过了文件的行数，`read` 报错，马上就试。
 
 **`write`**（`tools/write.go`）把一个文件整个写下去，参数是 `path` 和 `content`：
 
@@ -725,7 +715,7 @@ hello.sh 现在是：echo 你好
 
 我们起的这个 bash 叫子进程（child process），它是我们这个 Go 程序的孩子。`cmd.Stdout` 和 `cmd.Stderr` 说的是子进程的两路输出各往哪儿写，这里两个字段给的是同一个 `output`。
 
-给同一个是有讲究的。`os/exec` 发现两边是同一个写入者，就只建一条管道（pipe）。管道是一根单向的通道，子进程从一头写，我们从另一头读。子进程的 stdout 和 stderr 都接在写的那一头，于是两路输出按写出来的先后混在一条流里，试验 5 的「你好」和「找不到 config.json」就是这样排在一起的。要是给两个不同的缓冲区，那就是两条管道，各读各的，再也说不清哪一行在前。
+给同一个是有讲究的。`os/exec` 发现两边是同一个写入者，就只建一条管道（pipe）。管道是一根单向的通道，子进程从一头写，我们从另一头读。子进程的 stdout 和 stderr 都接在写的那一头，于是两路输出按写出来的先后混在一条流里，试验 5 的「你好」和「找不到 config.json」就是这样排在一起的。要是给两个不同的写入者，那就是两条管道，两路输出各自到达。各收各的，就说不清哪一行在前；收到同一个地方，也只能按数据块到达的先后排，谁先谁后要看操作系统怎么调度，不一定是写出来的先后。
 
 `output` 是一个 `tailBuffer`，它只留最后 100 KB，旁白 2 讲它。
 
@@ -754,7 +744,7 @@ hello.sh 现在是：echo 你好
 
 `cmd.ProcessState` 是进程结束后留下的状态，退出码从这里拿。最后两行分辨进程是被谁叫停的。`ctx` 是调用方给的，`Abort` 取消的就是它。`runCtx` 是在它上面加了期限的那一个，模型给了 `timeout` 参数才加。`ctx` 没事而 `runCtx` 到头了，就是超时。
 
-工具这一层把 `CommandResult` 变成给模型的文字。先用 `TruncateTail` 留结尾，一点输出都没有就写 `(no output)`，然后按结局接上一行：
+工具这一层把 `CommandResult` 变成给模型的文字。先用 `TruncateTail` 留结尾，截过就加一行方括号里的说明：试验 4 的那一句，或者最后一行被切开时的 `[The last line of the output is longer than 50KB; only its end is shown.]`。一点输出都没有就写 `(no output)`。然后按结局接上一行：
 
 ```go
 			switch {
@@ -807,7 +797,9 @@ FAIL
 
 这个测试让 bash 执行 `sleep 30 & echo $!; wait`：在后台起一个 `sleep 30`，打印它的进程号，然后等着。0.2 秒后测试取消 ctx。bash 被杀了，可测试接着发现那个 `sleep` 还活着（进程号每次不一样）。bash 死了，它的孩子不会跟着死。换成模型在后台起的一个开发服务器，就是你喊了停，它还占着端口。
 
-办法是进程组（process group）。信号（signal）是操作系统通知进程的办法，终端里的 `kill` 命令发的就是它。操作系统允许把几个进程编成一组，一个信号可以发给整组。`Setpgid: true` 让 bash 一出生就自己另立一组，组的编号就是 bash 的进程号，它起的孩子都落在这一组里。`syscall.Kill` 的第一个参数写成负数，意思是发给这个编号的整个组，所以 `-cmd.Process.Pid` 一下杀掉 bash 和它所有的孩子。`SIGKILL` 是进程拦不住也躲不开的那个信号。
+先说「杀」是怎么回事。杀一个进程，是给它发一个信号（signal）。信号是操作系统通知进程的办法，终端里的 `kill` 命令发的就是它，`SIGKILL` 是其中进程拦不住也躲不开的那一个。
+
+信号可以一次发给一组进程。操作系统允许把几个进程编成一组，叫进程组（process group）。`Setpgid: true` 让 bash 一出生就自己另立一组，组的编号就是 bash 的进程号，它起的孩子都落在这一组里。`syscall.Kill` 的第一个参数写成负数，意思是发给这个编号的整个组，所以 `-cmd.Process.Pid` 一下杀掉 bash 和它所有的孩子。
 
 你可能会问，为什么要另立一组，直接杀 bash 原来所在的那一组不行吗？不行。不另立的话，bash 和我们这个 Go 程序在同一组里，杀那一组就把 agent 自己也杀了。
 
@@ -837,7 +829,7 @@ FAIL
 
 bash 早就退出了，`Wait` 却陪着 `sleep` 等了整整 30 秒。模型要是在后台起了一个不会自己退出的服务，agent 就永远卡在这一次工具调用上。
 
-`cmd.WaitDelay` 给这段等待加一个期限。它从 bash 退出或者 ctx 被取消的那一刻开始计时，过了这么久管道还没读完，`os/exec` 就强行关掉管道，让 `Wait` 返回。我们给的是一秒：bash 退出后，最多再等一秒钟的输出。后台进程没有被杀，它接着跑，只是它后面再打印什么，已经没人读了。改回去，这个测试一秒出头就通过。
+`cmd.WaitDelay` 给 `Wait` 的等待加一个期限。它从 bash 退出或者 ctx 被取消的那一刻开始计时，哪个先到算哪个。期限到了，进程要是还没退出，`os/exec` 就杀掉它；管道要是还开着，就强行关掉，让 `Wait` 返回。喊停时 `cmd.Cancel` 已经杀了整组，所以我们用得上的是后一半。期限给的是一秒：bash 退出后，最多再等一秒钟的输出。这种情况下后台进程没有被杀，它接着跑，只是它后面再打印什么，已经没人读了。改回去，这个测试一秒出头就通过。
 
 ### 第 7 步：接在一起（`tools/coding.go`、`harness/agent_session.go`）
 
@@ -1019,7 +1011,7 @@ ok  	afz/schema	4.765s
 ok  	afz/tools	6.971s
 ```
 
-这一章做过的试验大多已经固定成了测试。`harness/agent_session_test.go` 的 `TestAgentSessionEditsAndRunsAFile` 就是 demo 的第二段；`tools/edit_test.go` 测原文找不到和出现多次；`tools/bash_test.go` 测三千行、非零退出码、超时、喊停杀整组、不等后台进程；`modes/print_test.go` 测 `RunPrint` 的三种结局。
+这一章做过的试验大多已经固定成了测试，在 `harness/`、`tools/`、`modes/` 和 `cmd/afz` 各自的 `_test.go` 文件里。
 
 ## 旁白
 
@@ -1040,8 +1032,6 @@ func resolvePath(path string) (string, error) {
 ```
 
 `filepath.Abs` 把相对路径变成绝对路径，`filepath.EvalSymlinks` 把路径里的符号链接都换成它们指向的真实位置。测试 `TestLoadContextFilesSymlinkedCeiling` 守着这一点。
-
-demo 开头对临时目录也调了一次 `filepath.EvalSymlinks`，为的是另一件事：操作系统报错时写的是真实路径，先化成真实路径，打印时把它换成 `/work` 才换得干净。
 
 ### 旁白 2：停不下来的输出
 
@@ -1071,15 +1061,13 @@ demo 开头对临时目录也调了一次 `filepath.EvalSymlinks`，为的是另
 	context.AfterFunc(ctx, stop)
 ```
 
-`signal.NotifyContext` 交回一个 ctx，Ctrl+C 一按，它就被取消。这个 ctx 一路传下去：`RunPrint`、`Prompt`、循环、模型请求，还有 `bash` 的 `runCtx`。于是正在跑的命令整组被杀（第 6 步），模型请求断开，运行以 `aborted` 结束，`RunPrint` 返回 error，`afz` 打印 `error: Request aborted`，退出码 1。`cmd/afz/main_test.go` 的 `TestRunReportsAbortedRun` 测的就是这一串。第 5 章的 demo 是另起一个 goroutine 等信号、再调 `Abort`，这里 ctx 从头传到尾，就用不着 `Abort` 了。
-
-`context.AfterFunc(ctx, stop)` 的意思是 ctx 一取消就调用 `stop`，把 Ctrl+C 恢复成系统默认的行为。所以万一哪个工具不听 ctx 的，第二次 Ctrl+C 还能直接结束进程。
+`signal.NotifyContext` 交回一个 ctx，Ctrl+C 一按它就被取消。这个 ctx 一路传到 `RunPrint`、`Prompt`、模型请求和 `bash` 的 `runCtx`，所以正在跑的命令整组被杀（第 6 步），运行以 `aborted` 结束，`afz` 打印 `error: Request aborted`，退出码 1，`cmd/afz/main_test.go` 的 `TestRunReportsAbortedRun` 测的就是这一串。`context.AfterFunc(ctx, stop)` 在 ctx 取消后把 Ctrl+C 恢复成系统默认的行为，万一哪个工具不听 ctx 的，第二次 Ctrl+C 还能直接结束进程。
 
 ## 对照 pi
 
 我们照的是 pi 的 `packages/coding-agent`：系统提示词在 [`core/system-prompt.ts`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts)，说明文件在 [`core/resource-loader.ts`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/resource-loader.ts)，工具在 `core/tools/`，会话的组装在 [`core/sdk.ts`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/sdk.ts)，一次性输出在 [`modes/print-mode.ts`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/print-mode.ts)。下面每一条都对着 `v1.7.0` 的源码。
 
-**提示词是带名字的小节，一共八种，没有日期。** pi 的 [`buildSystemPromptSections`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L128) 交回的不是一个字符串，是[按名字存的一组小节](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L56)。顺序是 [`preamble`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L155)、[`tools`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L160)、[`rules`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L161)、[`docs`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L162)、[`addendum`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L171)、[`project_context`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L172)、[`skills`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L180)、[`cwd`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L182)，除了 `preamble`，每一节[套一对同名的标签](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L189)。我们的五段是其中五节，顺序相同；另外三节是 pi 自己的文档在哪、用户追加的提示词、技能（第 13 章）。[生成这八节的代码](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L151-L185)里没有当前日期。pi 选择带名字的小节，理由在[类型的注释](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L52)里：标签和小节同名，提示词中途有变动时，模型能把更新对上原来的那一节；这些小节也原样记进对话里的系统消息。我们的提示词在一个会话里不变，拼成一个字符串就够了。
+**提示词是带名字的小节，内置八种，没有日期。** pi 的 [`buildSystemPromptSections`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L128) 交回的不是一个字符串，是[按名字存的一组小节](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L56)。顺序是 [`preamble`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L155)、[`tools`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L160)、[`rules`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L161)、[`docs`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L162)、[`addendum`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L171)、[`project_context`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L172)、[`skills`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L180)、[`cwd`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L182)，除了 `preamble`，每一节[套一对同名的标签](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L189)。调用方还能[在 `cwd` 后面追加自己的小节](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L183-L185)；用户换掉开头那句话时，[`tools`、`rules`、`docs` 三节不生成](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L152)。我们的五段是内置八节里的五节，顺序相同；另外三节是 pi 自己的文档在哪、用户追加的提示词、技能（第 13 章）。[生成这些小节的代码](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L151-L185)里没有当前日期。pi 选择带名字的小节，理由在[类型的注释](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L52)里：标签和小节同名，提示词中途有变动时，模型能把更新对上原来的那一节；这些小节也原样记进对话里的系统消息。我们的提示词在一个会话里不变，拼成一个字符串就够了。
 
 **规矩跟着工具走，pi 做得更彻底。** pi 的每个工具自己带着一行简介和几条规矩，比如 `read` 带的就是 [`Use read to examine files instead of cat or sed.`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/read.ts#L22)。[`buildRules`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L88) 把在场的工具的规矩[按工具的顺序收到一起](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L118)，最后[总是加上回答简洁、写清路径那两条](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L122)。`<tools>` 里每行用的是[工具的一行简介](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L159)，不是完整的说明。我们的 `ruleLines` 把规矩写在一个函数里，四个工具够用。
 
@@ -1089,15 +1077,17 @@ demo 开头对临时目录也调了一次 `filepath.EvalSymlinks`，为的是另
 
 **两个截断上限相同，留哪一头的理由也相同。** pi 的上限是 [`DEFAULT_MAX_LINES = 2000`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/truncate.ts#L11) 和 [`DEFAULT_MAX_BYTES = 50 * 1024`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/truncate.ts#L12)。两个函数的注释各写了一句：[`truncateHead` 适合读文件，要看的是开头](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/truncate.ts#L77)；[`truncateTail` 适合 bash 的输出，要看的是结尾的报错和最后的结果](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/truncate.ts#L168)。有一处不同：第一行自己就超过上限时，pi 的 `truncateHead` [交回空内容](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/truncate.ts#L107)，`read` 换成[一句话，教模型用 `sed` 和 `head` 去读那一行](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/read.ts#L321)；我们交回这一行的前 50 KB。
 
-**`bash` 把完整输出另存到临时文件。** 输出被截断时，pi 把完整的输出写进一个临时文件，并在末尾的说明里[写上 `Full output:` 和文件路径](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L381)，[其余部分和我们的说明一样](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L388)。模型想看被截掉的部分，可以去读那个文件。内存里它同样只留[上限两倍的滚动缓冲](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/output-accumulator.ts#L59)。我们不存文件，截掉的就没有了。
+**`bash` 把完整输出另存到临时文件。** 输出被截断时，pi 把完整的输出写进一个临时文件，并在末尾的说明里[写上 `Full output:` 和文件路径](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L381)，[其余部分和我们的说明一样](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L388)。模型想看被截掉的部分，可以去读那个文件。我们不存文件，截掉的就没有了。
 
-**喊停杀的也是整个进程组，等管道的办法不一样。** pi 起 shell 时[带着 `detached`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L132)（Windows 除外），让 shell 自己另立一组；喊停和超时都调用 [`killProcessTree`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/shell.ts#L269)，里面是 [`process.kill(-pid, "SIGKILL")`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/shell.ts#L298)，负号的意思和我们的一样。macOS 上它先[给整组发一个 `SIGSTOP`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/shell.ts#L291)，注释写了原因：macOS 是一个一个地给组员发信号的，`a; b` 这样的命令里，`a` 被杀以后 shell 可能抢在自己被杀以前把 `b` 起起来，先让整组停住能减少这种情况。这一步我们没有做。等后台进程攥着的管道，pi 不用固定的期限：[`waitForChildProcess`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/child-process.ts#L49) 在 shell 退出后等管道安静下来，[每来一块输出就重新计时](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/child-process.ts#L88)，[一次 100 毫秒](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/child-process.ts#L16)。注释说了为什么不用固定期限：[期限过后还在写的输出会被悄悄丢掉](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/child-process.ts#L41)。我们用的是 `os/exec` 现成的 `WaitDelay`，固定一秒。
+**喊停杀的也是整个进程组，等管道的办法不一样。** pi 起 shell 时[带着 `detached`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L132)（Windows 除外），让 shell 自己另立一组；喊停和超时都调用 [`killProcessTree`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/shell.ts#L269)，里面是 [`process.kill(-pid, "SIGKILL")`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/shell.ts#L298)，负号的意思和我们的一样。macOS 上它还先[给整组发一个 `SIGSTOP`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/shell.ts#L291)，为的是减少 shell 抢在自己被杀以前再起一条命令的情况；这一步我们没有做。等后台进程攥着的管道，pi 不用固定的期限：[`waitForChildProcess`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/child-process.ts#L49) 在 shell 退出后等管道安静下来，[每来一块输出就重新计时](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/child-process.ts#L88)，[一次 100 毫秒](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/child-process.ts#L16)。注释说了为什么不用固定期限：[期限过后还在写的输出会被悄悄丢掉](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/child-process.ts#L41)。我们用的是 `os/exec` 现成的 `WaitDelay`，固定一秒。
 
-**命令失败是一条出错的工具结果，文字也相同。** 退出码非零时，pi 交回[标着 `isError` 的结果](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L452)，文字是输出加一行 [`Command exited with code`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L449) 和退出码。超时是 [`Command timed out after`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L417)，中断是 [`Command aborted`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L413)，没有输出是 [`(no output)`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L371)。两路输出也是合在一起的，stdout 和 stderr [交给同一个函数收](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L166)。这几句话我们照搬了。
+**命令失败是一条出错的工具结果，文字也相同。** 退出码非零时，pi 交回[标着 `isError` 的结果](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L452)，文字是输出加一行 [`Command exited with code`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L449) 和退出码。超时是 [`Command timed out after`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L417)，中断是 [`Command aborted`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L413)，没有输出是 [`(no output)`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L371)。这几句话我们照搬了。
+
+**两路输出，pi 用的是两条管道。** pi 起 shell 时给 stdout 和 stderr [各开一条管道](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L134)，两边来的数据块[交给同一个函数](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L166)，按到达的先后接在一起。这就是第 5 步说的另一种做法：两路输出混在一条流里，可同一时刻两边都有数据时，谁排在前面不一定是写出来的先后。我们让 `os/exec` 只建一条管道，顺序就是写出来的顺序。
 
 **默认工具也是这四个。** pi 的 [`DEFAULT_TOOL_NAMES`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/settings-manager.ts#L87) 是 `read`、`bash`、`edit`、`write`，顺序也一样。没有专门用来搜索和列目录的工具时，pi 在规矩里加一条，[让模型用 bash 做这些事](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/system-prompt.ts#L114)。
 
-**`createAgentSession` 接的东西多得多。** pi 的 [`createAgentSession`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/sdk.ts#L191) 除了建 [`Agent`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/sdk.ts#L403) 和 [`AgentSession`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/sdk.ts#L455)，还要备好[设置](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/sdk.ts#L200)、[会话的存储](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/sdk.ts#L201)和[资源加载器](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/sdk.ts#L204)，说明文件就是资源加载器读的。它建 `Agent` 时[系统提示词是空的](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/sdk.ts#L405)，提示词到每次运行开始时才生成，序章的第 5 步讲过。我们在创建会话时就拼好，一个会话用到底。
+**`createAgentSession` 接的东西多得多。** pi 的 [`createAgentSession`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/sdk.ts#L191) 除了建 [`Agent`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/sdk.ts#L403) 和 [`AgentSession`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/sdk.ts#L455)，还要备好[设置](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/sdk.ts#L200)、[会话的存储](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/sdk.ts#L201)和[资源加载器](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/sdk.ts#L204)，说明文件就是资源加载器读的。它建 `Agent` 时[系统提示词是空的](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/sdk.ts#L405)，提示词到每次运行开始时才生成，[序章](../00-map/)的第 5 步讲过。我们在创建会话时就拼好，一个会话用到底。
 
 **print 模式：出错、被中断、被截断，退出码都是 1。** pi 的 [`runPrintMode`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/print-mode.ts#L34) 等 `prompt` 结束后看[最后一条消息](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/print-mode.ts#L147)。结束原因是 `error` 或 `aborted`，[错误信息写到标准错误，退出码 1](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/print-mode.ts#L151)；否则[把文字写到标准输出](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/print-mode.ts#L155)；结束原因是 `length` 时文字照写，再[往标准错误写一句回答被截断了，退出码 1](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/print-mode.ts#L160)。我们的 `RunPrint` 是同一个流程。命令行上，`-p` 后面紧跟的那个参数[被当成问题](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/cli/args.ts#L221)。
 
