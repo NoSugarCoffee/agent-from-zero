@@ -22,10 +22,13 @@ func NewEdit(e env.ExecutionEnv) agent.Tool {
 		"Edit a file by replacing exact text. oldText must match exactly one place in the file.",
 		[]byte(`{"type":"object","properties":{"path":{"type":"string"},"oldText":{"type":"string"},"newText":{"type":"string"}},"required":["path","oldText","newText"]}`),
 		func(ctx context.Context, args editArgs) (string, error) {
-			// strings.Count reports an empty string as found between every byte.
+			// strings.Count reports an empty string as found before every character and at the end.
 			if args.OldText == "" {
 				return "", errors.New("oldText must not be empty")
 			}
+			// Held from the read to the write back, so a parallel edit or write of the same file
+			// cannot land in between and be overwritten.
+			defer lockFile(envPath(e, args.Path))()
 			data, err := e.ReadFile(ctx, args.Path)
 			if err != nil {
 				return "", err

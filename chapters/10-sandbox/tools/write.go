@@ -19,6 +19,7 @@ func NewWrite(e env.ExecutionEnv) agent.Tool {
 		"Write content to a file. Creates the file and its parent directories if needed, and overwrites it if it exists.",
 		[]byte(`{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}`),
 		func(ctx context.Context, args writeArgs) (string, error) {
+			defer lockFile(envPath(e, args.Path))()
 			if err := e.WriteFile(ctx, args.Path, []byte(args.Content)); err != nil {
 				return "", err
 			}

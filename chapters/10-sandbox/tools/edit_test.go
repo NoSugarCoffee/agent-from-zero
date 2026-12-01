@@ -2,8 +2,11 @@ package tools_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
 	"afz/agent"
@@ -83,5 +86,39 @@ func TestEditRejectsEmptyOldTextAndNoOp(t *testing.T) {
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != content {
 		t.Fatalf("file changed: %q, %v", data, err)
+	}
+}
+
+// The agent loop runs the calls of one message in parallel; without a lock per file, two
+// edits read the same old content and the later write drops the earlier change.
+func TestEditConcurrentEditsOfOneFileAllLand(t *testing.T) {
+	root := t.TempDir()
+	const n = 50
+	var before, after strings.Builder
+	for i := range n {
+		fmt.Fprintf(&before, "<%d>\n", i)
+		fmt.Fprintf(&after, "<%d done>\n", i)
+	}
+	path := writeFile(t, root, "a.txt", before.String(), 0o644)
+	edit := []agent.Tool{tools.NewEdit(newEnv(t, root))}
+
+	var wg sync.WaitGroup
+	results := make([]ai.ToolResultMessage, n)
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i] = agent.RunToolCall(context.Background(), edit,
+				ai.ToolCall{ID: "c", Name: "edit", Arguments: []byte(fmt.Sprintf(`{"path":"a.txt","oldText":"<%d>","newText":"<%d done>"}`, i, i))})
+		}()
+	}
+	wg.Wait()
+	for i, got := range results {
+		if got.IsError {
+			t.Errorf("edit %d: %+v", i, got)
+		}
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != after.String() {
+		t.Fatalf("file:\n%s\nerr: %v", data, err)
 	}
 }

@@ -2,8 +2,12 @@ package tools_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
 	"afz/agent"
@@ -50,5 +54,41 @@ func TestWriteAbsolutePath(t *testing.T) {
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != "x" {
 		t.Fatalf("file: %q, %v", data, err)
+	}
+}
+
+// A write that lands between an edit's read and its write back would be overwritten by the
+// edit's copy of the old content; with edit and write taking turns per file it never is.
+func TestWriteAndEditsOfOneFileTakeTurns(t *testing.T) {
+	root := t.TempDir()
+	const n = 50
+	var original strings.Builder
+	for i := range n {
+		fmt.Fprintf(&original, "<%d>\n", i)
+	}
+	path := filepath.Join(root, "a.txt")
+	if err := os.WriteFile(path, []byte(original.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			agent.RunToolCall(context.Background(), []agent.Tool{tools.NewEdit(root)},
+				ai.ToolCall{ID: "c", Name: "edit", Arguments: []byte(fmt.Sprintf(`{"path":"a.txt","oldText":"<%d>","newText":"<%d done>"}`, i, i))})
+		}()
+	}
+	content, err := json.Marshal(original.String() + "tail\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := runWrite(root, `{"path":"a.txt","content":`+string(content)+`}`); got.IsError {
+		t.Fatalf("write: %+v", got)
+	}
+	wg.Wait()
+	if data, err := os.ReadFile(path); err != nil || !strings.HasSuffix(string(data), "tail\n") {
+		t.Fatalf("the write was lost:\n%s\nerr: %v", data, err)
 	}
 }

@@ -647,6 +647,7 @@ type readArgs struct {
 
 ```go
 			path := resolve(root, args.Path)
+			defer lockFile(path)()
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 				return "", err
 			}
@@ -656,7 +657,7 @@ type readArgs struct {
 			return fmt.Sprintf("Successfully wrote %d bytes to %s", len(args.Content), args.Path), nil
 ```
 
-上级目录不存在就先建出来（`os.MkdirAll`），文件已经在就整个盖掉，最后交回一句话，说写了多少字节、写到了哪儿。`0o755` 和 `0o644` 是八进制写的权限位，建目录、建新文件时用。
+`lockFile` 那一行等一下和 `edit` 一起讲。上级目录不存在就先建出来（`os.MkdirAll`），文件已经在就整个盖掉，最后交回一句话，说写了多少字节、写到了哪儿。`0o755` 和 `0o644` 是八进制写的权限位，建目录、建新文件时用。
 
 `write` 在 demo 里一次都没出场，`read` 的 `offset` 也没用过。让它们上场（试验，改 `demo/main.go`）：`read` 从第 2 行读起，而 `hello.sh` 只有一行；改文件的活交给 `write`，把整个文件重写一遍：
 
@@ -704,7 +705,18 @@ hello.sh 现在是：echo 你好
 			return fmt.Sprintf("Successfully replaced text in %s.", args.Path), nil
 ```
 
-`strings.Replace` 最后那个 1 是「只换一处」。成功时只回一句换好了，不把改完的文件贴回去，模型要看可以再 `read`。这段代码上面还有两道检查没有贴：`oldText` 是空的，报错，因为 `strings.Count` 会把空串数成每两个字符之间都有一处；`newText` 和 `oldText` 一样，也报错，免得模型以为自己改了什么。
+`strings.Replace` 最后那个 1 是「只换一处」。成功时只回一句换好了，不把改完的文件贴回去，模型要看可以再 `read`。这段代码上面还有两道检查没有贴：`oldText` 是空的，报错，因为 `strings.Count` 会把空串数成每个字符前面都有一处，末尾还有一处；`newText` 和 `oldText` 一样，也报错，免得模型以为自己改了什么。
+
+还剩一件事：一条消息里改同一个文件两处。`edit` 先把整个文件读进来，换掉一处，再整个写回去。第 4 章的循环把一条消息里的几个工具调用同时跑，模型在一条消息里发两个 `edit` 改同一个文件，两个都读到旧内容，各换各的一处，后写回去的那个把先写的盖掉。两个都回 `Successfully replaced text`，模型以为两处都改好了，磁盘上只有一处。所以 `edit` 从读到写回一直拿着这个文件的锁，`write` 写的时候也拿着：
+
+```go
+			path := resolve(root, args.Path)
+			// Held from the read to the write back, so a parallel edit or write of the same file
+			// cannot land in between and be overwritten.
+			defer lockFile(path)()
+```
+
+锁在 `tools/file_lock.go`，一个文件一把，认的是 `resolve` 算出的绝对路径再用 `filepath.Clean` 理干净，`a/./b.txt` 和 `a/b.txt` 用同一把。改不同的文件不用等，照样同时跑。`edit_test.go` 里的 `TestEditConcurrentEditsOfOneFileAllLand` 让 50 个 `edit` 同时改一个文件的 50 处；把 `defer lockFile(path)()` 删掉再跑，每次都有几处没改上。
 
 这几种失败在代码里都是 `return "", err`。第 3 章的 `RunToolCall` 把工具交回的 `error` 变成一条 `IsError` 为真的工具结果，文字就是错误信息。所以这些英文句子是写给模型看的，每一句都说了错在哪、下一步怎么办。
 
@@ -1089,6 +1101,8 @@ func resolvePath(path string) (string, error) {
 
 **`edit` 一次收一组替换，精确匹配不上再宽松地匹配一次。** pi 的 `edit` 的参数是 `path` 和[一个 `edits` 数组](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit.ts#L32)，每项一对 `oldText`、`newText`，每一项都[对着原文件匹配，不是对着上一项改完的结果](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit-diff.ts#L337)。[`fuzzyFindText`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit-diff.ts#L250) 先精确地找，找不到就把两边都[归一化](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit-diff.ts#L77)再找一次：去掉行尾的空白，弯引号换成直引号，各种横线换成 `-`，特殊空格换成普通空格。恰好一处的要求和我们一样，[多于一处就报错](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit-diff.ts#L372)，[错误信息](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit-diff.ts#L310)也几乎相同。pi 选择加这一层宽松匹配，[更新记录里有一条](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/CHANGELOG.md#L3695)讲到它的用处：把 Unicode 的兼容写法也归一以后，误报的「找不到 oldText」少了，举的例子是中日韩文字和全角字符。我们只做精确匹配，一次一处。
 
+**同一个文件的修改排队。** pi 的 `edit` 和 `write` 都把读写包在 [`withFileMutationQueue`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/file-mutation-queue.ts#L32) 里（[`edit.ts`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit.ts#L158)、[`write.ts`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/write.ts#L66)），同一个文件的修改一个接一个，不同的文件照样并行。它认文件用的是 [`realpath`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/file-mutation-queue.ts#L19)，符号链接和它指向的文件算同一个；我们只把路径理干净，这两个算两个文件。
+
 **两个截断上限相同，留哪一头的理由也相同。** pi 的上限是 [`DEFAULT_MAX_LINES = 2000`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/truncate.ts#L11) 和 [`DEFAULT_MAX_BYTES = 50 * 1024`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/truncate.ts#L12)。两个函数的注释各写了一句：[`truncateHead` 适合读文件，要看的是开头](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/truncate.ts#L77)；[`truncateTail` 适合 bash 的输出，要看的是结尾的报错和最后的结果](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/truncate.ts#L168)。有一处不同：第一行自己就超过上限时，pi 的 `truncateHead` [交回空内容](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/truncate.ts#L107)，`read` 换成[一句话，教模型用 `sed` 和 `head` 去读那一行](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/read.ts#L321)；我们交回这一行的前 50 KB。
 
 **`bash` 把完整输出另存到临时文件。** 输出被截断时，pi 把完整的输出写进一个临时文件，并在末尾的说明里[写上 `Full output:` 和文件路径](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L381)，[其余部分和我们的说明一样](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/bash.ts#L388)。模型想看被截掉的部分，可以去读那个文件。我们不存文件，截掉的就没有了。
@@ -1144,6 +1158,7 @@ A tools/bash_test.go
 A tools/coding.go
 A tools/edit.go
 A tools/edit_test.go
+A tools/file_lock.go
 M tools/read.go
 M tools/read_test.go
 A tools/truncate.go

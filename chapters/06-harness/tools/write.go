@@ -21,6 +21,7 @@ func NewWrite(root string) agent.Tool {
 		[]byte(`{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}`),
 		func(ctx context.Context, args writeArgs) (string, error) {
 			path := resolve(root, args.Path)
+			defer lockFile(path)()
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 				return "", err
 			}
