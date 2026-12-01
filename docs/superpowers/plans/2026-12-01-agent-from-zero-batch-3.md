@@ -37,6 +37,7 @@
   `{"type":"auto_retry_start","attempt":1,"maxAttempts":3,"delayMs":2000,"errorMessage":"…"}`
   `{"type":"auto_retry_end","success":false,"attempt":3,"finalError":"…"}`（成功时没有 `finalError`）。
   `{"type":"compaction_end","tokensBefore":1234,"tokensAfter":321,"reason":"threshold"}`（`reason` 取 `manual`、`threshold`、`overflow`）。
+  `{"type":"compaction_failed","error":"…"}`：自动压缩失败（这次运行照常进行）。
 
 **任务的顺序。** 同第二批：代码任务按章节顺序；某一章代码评审通过后，它的 README 和配图在单独的 worktree 里写，可以和下一章的代码同时进行；README 发现的代码问题修在出问题的那一章，再同步到后面已经建好的各章。
 
@@ -154,7 +155,7 @@ type CompactionResult struct{ TokensBefore, TokensAfter int }
 ```
 
   - 压缩成功：写压缩记录，`Agent` 的对话换成新的 `BuildContext()`，给订阅者发 `compaction_end`。失败：什么都不写，对话不变，返回错误。
-  - 自动压缩：`Prompt` 和 `Continue` 开始运行之前，`ContextWindow > 0` 且 `EstimateContextTokens(对话) > ContextWindow - ReserveTokens` 时先压缩一次（`reason` 为 `threshold`）。自动压缩失败不挡住这次运行：通过 UI 报 `auto-compaction failed: <原因>`，照常运行。pi 还会在一次运行的两轮之间检查，这一章不做，README 写明。
+  - 自动压缩：`Prompt` 和 `Continue` 开始运行之前，`ContextWindow > 0` 且 `EstimateContextTokens(对话) > ContextWindow - ReserveTokens` 时先压缩一次（`reason` 为 `threshold`）。自动压缩失败不挡住这次运行：发 `compaction_failed` 事件，照常运行；在压缩时被中断（`ctx` 取消）就不开始这次运行，返回取消。交互模式把失败显示成 `[通知] auto-compaction failed: <原因>`，print 模式把成功和失败各写一行到标准错误。pi 还会在一次运行的两轮之间检查，这一章不做，README 写明。
   - 这些事件由 `harness` 自己的事件类型 `CompactionEndEvent` 表示，实现 `agent.AgentEvent`（`Type()` 返回 `compaction_end`），通过 `Subscribe` 送给订阅者。为此第 11 章的 `agent/event.go` 里 `AgentEvent` 改成只有一个导出方法 `Type()` 的接口，上层包可以加自己的事件，道理和第 1 章的 `Message` 只有导出的 `Role()` 一样。
 - 交互模式：`/compact [说明]` 空闲时调用 `Compact`，成功打印 `(已压缩：1234 → 321 tokens)`，`ErrNothingToCompact` 打印 `(对话还很短，没有可压缩的)`，其他错误打印 `[出错] ` 加原因；运行中打印 `(运行中不能用这条命令)`。压缩过程中按 Ctrl+C 中断它。收到 `compaction_end` 且 `reason` 不是 `manual` 时打印 `(上下文快满了，已自动压缩：1234 → 321 tokens)`。
 - JSON 模式：`compaction_end` 照线上格式写一行；`CompactionSummaryMessage` 的 `MarshalJSON` 照线上格式。
