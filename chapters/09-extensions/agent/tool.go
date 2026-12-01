@@ -61,7 +61,7 @@ func RunToolCall(ctx context.Context, tools []Tool, call ai.ToolCall) ai.ToolRes
 // cannot run, ok is false and failure is the error result to report instead.
 func prepareToolCall(ctx context.Context, tools []Tool, call ai.ToolCall) (tool Tool, failure ai.ToolResultMessage, ok bool) {
 	if ctx.Err() != nil {
-		return Tool{}, errorResult(call, "Operation aborted"), false
+		return Tool{}, abortedResult(call), false
 	}
 	tool, ok = findTool(tools, call.Name)
 	if !ok {
@@ -92,6 +92,11 @@ func executeToolCall(ctx context.Context, tool Tool, call ai.ToolCall) (result a
 		return errorResult(call, err.Error())
 	}
 	return ai.ToolResultMessage{ToolCallID: call.ID, ToolName: call.Name, Text: text}
+}
+
+// abortedResult is the result of a call that did not run because ctx was cancelled.
+func abortedResult(call ai.ToolCall) ai.ToolResultMessage {
+	return errorResult(call, "Operation aborted")
 }
 
 // errorResult is the result of a call that failed with text.

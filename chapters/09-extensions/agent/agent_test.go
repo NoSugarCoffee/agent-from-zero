@@ -486,7 +486,7 @@ func TestAgentSetMessages(t *testing.T) {
 func TestAgentPassesHooksToTheLoop(t *testing.T) {
 	_, agentCtx := readSetup(t)
 	faux := ai.NewFaux(append(readScript(), readScript()...)...)
-	// Tool hooks run on the loop's tool goroutines, so the counters are atomic.
+	// AfterToolCall runs on the loop's tool goroutines, so the counters are atomic.
 	var converts, transforms, befores, afters atomic.Int32
 	a := agent.NewAgent(agent.AgentOptions{
 		SystemPrompt: agentCtx.SystemPrompt,

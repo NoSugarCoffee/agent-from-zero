@@ -33,6 +33,7 @@ type LoopConfig struct {
 	// BeforeToolCall runs after a call's arguments are validated and before its tool executes.
 	BeforeToolCall func(ctx context.Context, call ai.ToolCall) BeforeToolCallResult
 	// AfterToolCall receives the result of an executed tool and returns the result to use.
+	// It runs on the tool's goroutine, concurrently with the other calls of the same message.
 	AfterToolCall func(ctx context.Context, call ai.ToolCall, result ai.ToolResultMessage) ai.ToolResultMessage
 }
 
@@ -63,7 +64,9 @@ type EventSink func(AgentEvent)
 // the calls one at a time, in call order: abort check, tool lookup, argument
 // validation, then BeforeToolCall. A call that fails preflight gets an error
 // result and its tool_execution_end at once. Execution then runs every call that
-// passed concurrently, each followed by AfterToolCall. A panic in either tool
+// passed concurrently, each followed by AfterToolCall. ctx is checked again after
+// BeforeToolCall returns and right before a tool executes; a call aborted at
+// either point gets the error result "Operation aborted". A panic in either tool
 // hook becomes an error result; a panic in ConvertToLLM or TransformContext is
 // not recovered.
 //
@@ -195,10 +198,13 @@ func streamAssistantResponse(ctx context.Context, stream ai.StreamFunc, req ai.C
 
 // requestMessages builds the messages of one model request from the conversation.
 func requestMessages(ctx context.Context, conversation []AgentMessage, cfg LoopConfig) []ai.Message {
-	messages := conversation
+	if cfg.TransformContext == nil && cfg.ConvertToLLM == nil {
+		return keepModelMessages(conversation)
+	}
+	// The hooks get a copy, so rewriting entries in place cannot reach the transcript.
+	messages := slices.Clone(conversation)
 	if cfg.TransformContext != nil {
-		// The hook gets a copy, so rewriting entries in place cannot reach the transcript.
-		messages = cfg.TransformContext(ctx, slices.Clone(conversation))
+		messages = cfg.TransformContext(ctx, messages)
 	}
 	if cfg.ConvertToLLM != nil {
 		return cfg.ConvertToLLM(messages)
@@ -234,6 +240,11 @@ func executeToolCalls(ctx context.Context, tools []Tool, calls []ai.ToolCall, cf
 		tool, failure, ok := prepareToolCall(ctx, tools, call)
 		if ok && cfg.BeforeToolCall != nil {
 			failure, ok = runBeforeToolCall(ctx, cfg.BeforeToolCall, call)
+			// The hook may have waited for a person who aborted meanwhile; an
+			// approval given then must not start a tool that ignores ctx.
+			if ok && ctx.Err() != nil {
+				failure, ok = abortedResult(call), false
+			}
 		}
 		if !ok {
 			results[i] = failure
@@ -250,11 +261,7 @@ func executeToolCalls(ctx context.Context, tools []Tool, calls []ai.ToolCall, cf
 	done := make(chan int, len(passed))
 	for _, i := range passed {
 		go func() {
-			result := executeToolCall(ctx, prepared[i], calls[i])
-			if cfg.AfterToolCall != nil {
-				result = runAfterToolCall(ctx, cfg.AfterToolCall, calls[i], result)
-			}
-			results[i] = result
+			results[i] = runPreparedCall(ctx, prepared[i], calls[i], cfg.AfterToolCall)
 			done <- i
 		}()
 	}
@@ -263,6 +270,20 @@ func executeToolCalls(ctx context.Context, tools []Tool, calls []ai.ToolCall, cf
 		emit(ToolExecutionEnd{ToolCallID: calls[i].ID, ToolName: calls[i].Name, Result: results[i]})
 	}
 	return results
+}
+
+// runPreparedCall executes a call that passed preflight and lets AfterToolCall replace its result.
+func runPreparedCall(ctx context.Context, tool Tool, call ai.ToolCall,
+	afterToolCall func(context.Context, ai.ToolCall, ai.ToolResultMessage) ai.ToolResultMessage) ai.ToolResultMessage {
+	// An abort during the preflight of later calls must still stop this one: the tool may ignore ctx.
+	if ctx.Err() != nil {
+		return abortedResult(call)
+	}
+	result := executeToolCall(ctx, tool, call)
+	if afterToolCall != nil {
+		result = runAfterToolCall(ctx, afterToolCall, call, result)
+	}
+	return result
 }
 
 // runBeforeToolCall asks the hook about call. When the call must not run, ok is false

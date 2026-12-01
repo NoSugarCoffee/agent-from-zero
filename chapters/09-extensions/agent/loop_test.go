@@ -716,7 +716,11 @@ func TestLoopBeforeToolCallNotAskedForInvalidCalls(t *testing.T) {
 	if asked != 0 {
 		t.Errorf("BeforeToolCall was asked %d times, want 0", asked)
 	}
-	for _, r := range toolResults(added) {
+	results := toolResults(added)
+	if len(results) != 2 {
+		t.Fatalf("%d tool results, want 2", len(results))
+	}
+	for _, r := range results {
 		if !r.IsError {
 			t.Errorf("result %s is not an error: %q", r.ToolCallID, r.Text)
 		}
@@ -766,6 +770,96 @@ func TestLoopAfterToolCallRewritesResult(t *testing.T) {
 	}
 	if !slices.Equal(sent, want) {
 		t.Errorf("results sent to the model:\n got %#v\nwant %#v", sent, want)
+	}
+}
+
+func TestLoopAfterToolCallSeesToolPanic(t *testing.T) {
+	boom := agent.NewTool("boom", "panics", []byte(`{"type":"object"}`),
+		func(ctx context.Context, args struct{}) (string, error) { panic("kaboom") })
+	faux := ai.NewFaux(
+		ai.FauxMessage(ai.ToolCall{ID: "a", Name: "boom", Arguments: []byte(`{}`)}),
+		ai.FauxMessage(ai.TextContent{Text: "ok"}),
+	)
+	var seen []ai.ToolResultMessage
+	var mu sync.Mutex
+	agent.RunAgentLoop(context.Background(), prompt("go"), agent.AgentContext{Tools: []agent.Tool{boom}},
+		agent.LoopConfig{
+			Stream: faux.Stream,
+			AfterToolCall: func(ctx context.Context, call ai.ToolCall, result ai.ToolResultMessage) ai.ToolResultMessage {
+				mu.Lock()
+				seen = append(seen, result)
+				mu.Unlock()
+				return result
+			},
+		}, func(agent.AgentEvent) {})
+
+	want := ai.ToolResultMessage{ToolCallID: "a", ToolName: "boom", Text: "Tool boom panicked: kaboom", IsError: true}
+	if len(seen) != 1 || seen[0] != want {
+		t.Errorf("AfterToolCall received %#v, want %#v", seen, want)
+	}
+}
+
+func TestLoopAbortDuringBeforeToolCallStopsTheTool(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		cancelOn string
+		wantEnds []string
+	}{
+		// Checked after the hook returns, so a ends during preflight, before b.
+		{name: "cancelled in the call's own hook", cancelOn: "a", wantEnds: []string{"a", "b"}},
+		// a passed preflight before the abort and is stopped right before it executes, after b ended in preflight.
+		{name: "cancelled in a later call's hook", cancelOn: "b", wantEnds: []string{"b", "a"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var executions, afters atomic.Int32
+			faux := ai.NewFaux(
+				ai.FauxMessage(
+					ai.ToolCall{ID: "a", Name: "noop", Arguments: []byte(`{}`)},
+					ai.ToolCall{ID: "b", Name: "noop", Arguments: []byte(`{}`)},
+				),
+				ai.FauxMessage(ai.TextContent{Text: "never reached"}),
+			)
+			var ends []string
+			added := agent.RunAgentLoop(ctx, prompt("go"), agent.AgentContext{Tools: []agent.Tool{noopTool(&executions)}},
+				agent.LoopConfig{
+					Stream: faux.Stream,
+					BeforeToolCall: func(ctx context.Context, call ai.ToolCall) agent.BeforeToolCallResult {
+						if call.ID == tc.cancelOn {
+							cancel()
+						}
+						return agent.BeforeToolCallResult{}
+					},
+					AfterToolCall: func(ctx context.Context, call ai.ToolCall, result ai.ToolResultMessage) ai.ToolResultMessage {
+						afters.Add(1)
+						return result
+					},
+				}, func(e agent.AgentEvent) {
+					if end, ok := e.(agent.ToolExecutionEnd); ok {
+						ends = append(ends, end.ToolCallID)
+					}
+				})
+
+			if !slices.Equal(ends, tc.wantEnds) {
+				t.Errorf("tool_execution_end order = %v, want %v", ends, tc.wantEnds)
+			}
+			results := toolResults(added)
+			if len(results) != 2 {
+				t.Fatalf("%d tool results, want 2", len(results))
+			}
+			for _, r := range results {
+				if !r.IsError || r.Text != "Operation aborted" {
+					t.Errorf("result %s = %#v, want the error result \"Operation aborted\"", r.ToolCallID, r)
+				}
+			}
+			if n := executions.Load(); n != 0 {
+				t.Errorf("tool executed %d times, want 0", n)
+			}
+			if n := afters.Load(); n != 0 {
+				t.Errorf("AfterToolCall ran %d times, want 0", n)
+			}
+		})
 	}
 }
 
