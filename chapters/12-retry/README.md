@@ -228,7 +228,7 @@ FAIL
 hello.txt 的内容："第一行\n第二行\n"
 ```
 
-什么也没写坏。`"第一行\n第二` 少了引号和右括号，不是合法的 JSON，第 3 章的参数校验先挡住了。我们的客户端把模型发来的参数原样存下来，被截断的参数在这里一定不完整。
+什么也没写坏。`"第一行\n第二` 少了引号和右括号，不是合法的 JSON，第 3 章的参数校验先挡住了。我们的客户端把模型发来的参数原样存下来，一个被截断的 JSON 对象缺了结尾，一定不是合法的 JSON，也就一定过不了校验。
 
 可有的客户端不是这样。pi 的客户端会把半截的 JSON 补全再交给工具（对照 pi 里说）。在 demo 里模拟一下：给参数补上 `"}`，再删掉假模型的第二次回答，让它拿到工具结果就收工：
 
@@ -255,7 +255,7 @@ hello.txt 的内容："第一行\n第二"
 
 半个文件写进去了，工具结果说成功，模型也就以为写好了。参数能解析，不等于参数完整：截断发生在哪里，从一个能解析的参数上是看不出来的。所以以 `length` 结束的消息，里面的工具调用一个都不执行。
 
-那排在前面、看起来完整的调用呢？截断只会切在回答的末尾，前面的调用确实已经写完了。可「看起来完整」靠的还是能不能解析，补全过的半截参数同样能解析。一律不执行，代价只是模型把这一批重发一遍，多一轮请求。还有一个好处在第一次运行里：校验报的是 `not valid JSON`，模型会以为自己写错了格式；拒绝的那句话直接说了原因，撞上了输出上限。两个文件都改回去。
+那排在前面的调用呢？截断只切在回答的末尾，前面调用的参数是写完了的，为什么也不执行？因为一条回答里的几个调用是模型一起打算的。比如它要同时写 `a.go` 和它的测试 `a_test.go`，第二个被截断：只执行第一个，项目就停在改了一半的样子，测试文件没有，模型下一轮得先弄清哪些做了、哪些没做。全部拒绝，什么都没发生，状态和模型发出这条回答之前一样，它把整批重发就行，代价只是多一轮请求。pi 也是这样选的，对照 pi 里说。还有一个好处在第一次运行里：校验报的是 `not valid JSON`，模型会以为自己写错了格式；拒绝的那句话直接说了原因，撞上了输出上限。两个文件都改回去。
 
 ### 试验 5：连续两次溢出
 
@@ -334,7 +334,7 @@ retrying in 8s (attempt 3/3): openai: request failed: Post "http://127.0.0.1:1/v
 error: openai: request failed: Post "http://127.0.0.1:1/v1/chat/completions": dial tcp 127.0.0.1:1: connect: connection refused
 ```
 
-三行 `retrying` 一行一行冒出来，中间的停顿越来越长，最后是 `error:`，退出码 1。我们用 `time` 量过，整条命令花了 14.6 秒，正好是 2 + 4 + 8。网络错误的文字是 `openai: request failed:` 加上 Go 的错误，`connection refused` 在可重试的那一类里。
+三行 `retrying` 一行一行冒出来，中间的停顿越来越长，最后是 `error:`，退出码 1。我们用 `time` 量过，整条命令花了 14.6 秒，差不多就是 2 + 4 + 8 = 14 秒，多出的零点几秒是程序启动和四次请求本身花的时间。网络错误的文字是 `openai: request failed:` 加上 Go 的错误，`connection refused` 在可重试的那一类里。
 
 `AFZ_MAX_TOKENS` 不是正整数时，`afz` 一启动就退出：
 
@@ -385,7 +385,7 @@ func IsRetryable(m AssistantMessage) bool {
 
 值得再试的有三类。限流和服务端出错：429、500、502、503、504 这几个状态码，以及正文里的 `rate limit`、`overloaded`。网络出错：超时、连接被重置、连接被拒绝，试验 6 那条就是 `connection refused`；`eof` 是连接被对方突然关掉了。最后是第 2 章那句 `openai: stream ended before the model finished`，流在模型写完之前就结束了，代码里用的是同一个常量 `errStreamCut`。
 
-不值得再试的有三种说法。`quota` 和 `billing` 是额度和账单，demo 第二段那条 `insufficient_quota` 就在这里。第一行注释说了为什么不写更短的 `insufficient`：有的服务忙不过来时说 `insufficient capacity`（容量不足），这是 503，值得再试。`request too large` 是 OpenAI 的另一种 429：一个请求本身就超过了每分钟的 token 上限，比如上限 30000、这个请求要 45000，等到下一分钟也一样超。
+不值得再试的有三种说法。`quota` 和 `billing` 是额度和账单，demo 第二段那条 `insufficient_quota` 就在这里。第一行注释说了为什么不写更短的 `insufficient`：有的服务忙不过来时说 `insufficient capacity`（容量不足），这是 503，值得再试。`request too large` 是 OpenAI 的另一种 429：一个请求本身就超过了每分钟的 token 上限（TPM，tokens per minute），比如上限 30000、这个请求要 45000，等到下一分钟也一样超。
 
 为什么看文字，不看状态码？同一个 429 可能是限流，也可能是额度用完，只有正文分得开。而且到了这一层，状态码本来就只是文字的一部分：第 2 章把它写进了 `ErrorMessage`。
 
@@ -409,7 +409,7 @@ FAIL	afz/ai	0.461s
 FAIL
 ```
 
-那条 TPM 的 429 带着 `HTTP 429`，又没有别的词拦住它，就成了可重试的：等 14 秒，三次全败。`ai/errors_test.go` 的表里每一类都有一两条真实格式的错误文字，加上 `insufficient capacity` 这样的反例。改回去。
+那条超过每分钟 token 上限的 429 带着 `HTTP 429`，又没有别的词拦住它，就成了可重试的：等 14 秒，三次全败。`ai/errors_test.go` 的表里每一类都有一两条真实格式的错误文字，加上 `insufficient capacity` 这样的反例。改回去。
 
 上下文溢出是另一张表：
 
@@ -443,7 +443,7 @@ func IsContextOverflow(m AssistantMessage) bool {
 	MaxTokens     int             `json:"max_tokens,omitempty"`
 ```
 
-`omitempty` 第 7 章讲过：值是 0 时整个键都不写。所以没设 `AFZ_MAX_TOKENS` 时请求里没有 `max_tokens`，由接口按自己的默认值来；设了 512，请求里就是 `"max_tokens":512`。`TestOpenAIMaxTokens` 检查这两种情况。设得越小，越容易撞上上限，试验 4 那样的回答也就越常见。
+`omitempty` 第 7 章讲过：值是 0 时整个键都不写。所以没设 `AFZ_MAX_TOKENS` 时请求里没有 `max_tokens`，由接口按自己的默认值来；设了 512，请求里就是 `"max_tokens":512`。`TestOpenAIMaxTokens` 检查这两种情况。
 
 ### 第 3 步：截断的工具调用一个都不执行（`agent/loop.go`）
 
@@ -480,7 +480,7 @@ func refuseToolCalls(calls []ai.ToolCall, emit EventSink) []ai.ToolResultMessage
 
 ### 第 4 步：从失败处再跑一次（`agent/agent.go`）
 
-重试要的是：对话原样不动，再请求一次模型。第 5 章的 `Prompt` 要带新消息，`Continue` 要排队的消息，都不合适。`Agent` 多一个方法：
+重试要的是：对话原样不动，再请求一次模型。`Prompt` 要带新消息，第 7 章的 `Continue` 要排队的消息，都不合适。`Agent` 多一个方法：
 
 ```go
 func (a *Agent) Retry(ctx context.Context) error {
@@ -497,7 +497,7 @@ func (a *Agent) Retry(ctx context.Context) error {
 }
 ```
 
-`a.run` 是第 5 章 `Prompt` 和 `Continue` 共用的那个：拿锁，有运行在进行就返回 `ErrBusy`，再调用传进来的函数，问它这次运行要先加哪些消息。这里一条都不加，只检查对话是不是以一条失败的回答结束；不是，就返回 `ErrNothingToRetry`。以 `aborted` 结束的也不算：那是你叫停的。
+`a.run` 是第 7 章起 `Prompt` 和 `Continue` 共用的那个：拿锁，有运行在进行就返回 `ErrBusy`，再调用传进来的函数，问它这次运行要先加哪些消息。这里一条都不加，只检查对话是不是以一条失败的回答结束；不是，就返回 `ErrNothingToRetry`。以 `aborted` 结束的也不算：那是你叫停的。
 
 失败的回答没有删，也用不着删。`buildOpenAIRequest` 从第 5 章起就有这几行：
 
@@ -697,13 +697,42 @@ func (s *AgentSession) Abort() {
 
 ### 第 8 步：等待期间，另一次运行插了进来
 
-等待的那几秒里 `Agent` 是闲着的，所以别的 goroutine 可以调 `Prompt`，开始一次新的运行，甚至跑完。交互模式里不会这样，它把等待当成运行的一部分，那时敲的一行是插话；可直接用 `AgentSession` 的程序可能会。会出什么事？一个具体的过程：
+等待的那几秒里 `Agent` 是闲着的，所以别的 goroutine 可以调 `Prompt`，开始一次新的运行，甚至跑完。交互模式里不会这样，它把等待当成运行的一部分，那时敲的一行是插话；可直接用 `AgentSession` 的程序可能会。一个具体的过程：
 
 1. `Prompt("第一问")` 收到 503，开始等 2 秒。
-2. 等的时候，另一个 goroutine 调 `Prompt("第二问")`，也收到 503，它自己也开始等、重试。
-3. 第一问醒了，看最后一条：一条可重试的失败。可那是第二问的失败，第二问自己正在处理它。
+2. 等的时候，另一个 goroutine 调 `Prompt("第二问")`。它也许还在运行，也许已经答上了，也许也收到 503、自己等过一次、重试成功了。
+3. 第一问醒来，调 `Agent.Retry`。
 
-第一问要是接着重试，同一个失败就被重试了两遍；要是第二问的运行还在进行，`Agent.Retry` 返回 `ErrBusy`。所以每一圈开始时记下当时的位置：
+第三步会怎样？第二问还在运行，`Retry` 返回 `ErrBusy`；第二问已经结束，对话的最后一条是它的回答，`Retry` 返回 `ErrNothingToRetry`。要是第二问正好也在等待，最后一条是它的 503，第一问会把别人的失败再重试一遍。试一下，这是试验，把 `harness/retry.go` 里重试之前的那个检查删掉：
+
+```diff
+-		if s.moved(here) {
+-			s.endRetries(attempt, retryPreempted)
+-			return nil
+-		}
+ 		// A new run on the same path: saved like any other, and the failed answer before it is
+```
+
+跑三个模拟这件事的测试：
+
+```
+go test ./harness -run 'TestAgentSessionPrompt.*Preempts'
+```
+
+```
+--- FAIL: TestAgentSessionPromptFinishedDuringTheWaitPreemptsTheRetry (0.00s)
+    --- FAIL: TestAgentSessionPromptFinishedDuringTheWaitPreemptsTheRetry/second_run_answers (0.00s)
+        retry_test.go:571: the first Prompt returned nothing to retry: the last message is not a failed assistant message, want nil: its retry gave up
+    --- FAIL: TestAgentSessionPromptFinishedDuringTheWaitPreemptsTheRetry/second_run_fails_and_retries_itself (0.00s)
+        retry_test.go:571: the first Prompt returned nothing to retry: the last message is not a failed assistant message, want nil: its retry gave up
+FAIL
+FAIL	afz/harness	0.464s
+FAIL
+```
+
+两个子测试里，第二问都在第一问的等待里跑完了，一个直接答上，一个失败后自己重试成功。第一问醒来去重试，`Retry` 说没有可重试的，这个错误一路返回给调用 `Prompt("第一问")` 的人。可没有什么出了错：第一问的那次失败，已经被后来的对话盖过去了。改回去。
+
+所以每一圈开始时记下当时的位置：
 
 ```go
 		here := position{leaf: s.session.LeafID(), messages: len(messages)}
@@ -718,28 +747,13 @@ func (s *AgentSession) Abort() {
 		}
 ```
 
-`moved` 在有运行正在进行、叶子挪了、或者对话长度变了时为真。这时放弃，发 `auto_retry_end`，`finalError` 是 `retry cancelled: another run started`，让新的那次运行自己处理自己的事。检查和 `Agent.Retry` 之间还有一个很小的空档，几条指令那么宽，一次运行恰好在这里开始，`Retry` 返回 `ErrBusy`，同样放弃。
+`moved` 在有运行正在进行、叶子挪了、或者对话长度变了时为真。这时放弃，发 `auto_retry_end`，`finalError` 是 `retry cancelled: another run started`，让新的那次运行自己处理自己的事。检查完到 `Retry` 拿到锁之间恰好有运行开始，`Retry` 返回 `ErrBusy`，也一样放弃。再跑一次：
 
 ```
-go test ./harness -run 'TestAgentSessionPrompt.*Preempts' -v
+ok  	afz/harness	0.418s
 ```
 
-```
-=== RUN   TestAgentSessionPromptDuringTheWaitPreemptsTheRetry
---- PASS: TestAgentSessionPromptDuringTheWaitPreemptsTheRetry (0.00s)
-=== RUN   TestAgentSessionPromptFinishedDuringTheWaitPreemptsTheRetry
-=== RUN   TestAgentSessionPromptFinishedDuringTheWaitPreemptsTheRetry/second_run_answers
-=== RUN   TestAgentSessionPromptFinishedDuringTheWaitPreemptsTheRetry/second_run_fails_and_retries_itself
---- PASS: TestAgentSessionPromptFinishedDuringTheWaitPreemptsTheRetry (0.00s)
-    --- PASS: TestAgentSessionPromptFinishedDuringTheWaitPreemptsTheRetry/second_run_answers (0.00s)
-    --- PASS: TestAgentSessionPromptFinishedDuringTheWaitPreemptsTheRetry/second_run_fails_and_retries_itself (0.00s)
-=== RUN   TestAgentSessionPromptDuringOverflowCompactionPreemptsTheRetry
---- PASS: TestAgentSessionPromptDuringOverflowCompactionPreemptsTheRetry (0.00s)
-PASS
-ok  	afz/harness	0.432s
-```
-
-第一个测试里第二问在等待时开始，还没结束；第二个测试里第二问在等待里跑完了，一种是直接答上，一种就是上面那个过程，失败后自己重试成功。三个测试里第一问的 `Prompt` 都返回 nil，事件都以 `retry cancelled: another run started` 结尾。第三个是同样的事发生在溢出的压缩期间，下一步说。
+三个测试都通过了。删掉检查时没失败的两个：一个是第二问在第一问醒来时还在运行，靠的是 `ErrBusy` 那条路；另一个是同样的事发生在溢出的压缩期间，那里另有一处检查，下一步说。
 
 ### 第 9 步：溢出时压缩一次（`compactForOverflow`）
 
@@ -775,7 +789,7 @@ func (s *AgentSession) compactForOverflow(ctx context.Context, here position) ov
 }
 ```
 
-`ContextWindow` 为 0 是关掉了自动压缩，那就不压缩。压缩调用的是第 11 章的 `compact`，原因换成新加的 `CompactionOverflow`，`compaction_end` 里的 `reason` 就是 `overflow`。结果有三种：压缩成了，回去重试；写摘要的时候别的运行插了进来，和第 8 步一样放弃；其余都是没压缩，溢出的回答留着。
+`ContextWindow` 为 0 是关掉了自动压缩，那就不压缩。压缩调用的是第 11 章的 `compact`，原因换成 `CompactionOverflow`，`compaction_end` 里的 `reason` 就是 `overflow`。结果有三种：压缩成了，回去重试；写摘要的时候别的运行插了进来，和第 8 步一样放弃；其余都是没压缩，溢出的回答留着。
 
 没压缩的里面，只有真正的失败才发 `compaction_failed`，比如写摘要的请求出错了。三种不算失败：你按了 Ctrl+C（`ctx.Err()` 不为 nil）；没有可摘要的；摘要比它替换的还长。最后一种是第 11 章的 `compact` 写完摘要后检查的：
 
@@ -877,11 +891,11 @@ ok  	afz/tools	11.487s
 
 **判断规则同样是文字匹配，不看状态码字段。** [`isRetryableAssistantError`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/retry.ts#L315) 只看[以 `error` 结束、带着 `errorMessage` 的回答](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/retry.ts#L316)，先用不可重试的模式排除，再用可重试的模式判断。两组模式都[拼成一个不分大小写的正则](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/retry.ts#L4)。状态码也是文字里的一段：[`429|500|502|503|504|520|524|525` 前后不能紧挨字母或数字](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/retry.ts#L54)，注释说是为了不把请求编号、字节数里的数字当成状态码；我们要求前面是 `http `，也是这个用意。pi 的两张表比我们长得多：[不可重试的](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/retry.ts#L7)有 [`insufficient_quota`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/retry.ts#L20)、[`billing`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/retry.ts#L23) 和各家订阅额度的说法，注释说它们[几小时后才重置，不是几秒](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/retry.ts#L26)；[可重试的](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/retry.ts#L37)从过载、限流、网络错误到各家「请重试」的原话都有。溢出在这之前就排除了：[`_isRetryableError`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3883) 先问[是不是上下文溢出，是就交给压缩](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3885)。
 
-**默认 3 次，2、4、8 秒，没有随机抖动。** [`settings.md`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/settings.md#L131) 的默认值是开、[最多 3 次](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/settings.md#L132)、[首次 2000 毫秒](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/settings.md#L133)、[上限 60000 毫秒](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/settings.md#L134)。等待由 [`retryDelayMs`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/retry.ts#L191) 算，[`baseDelayMs * 2 ** (attempt - 1)`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/retry.ts#L192)，没有随机数，虽然字段的注释写着[「抖动之前」](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/retry.ts#L183)。上限的用法不同：pi [取等待和上限中较小的那个](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/retry.ts#L194)，等 60 秒照样重试；我们超过上限就放弃。默认 3 次时两边都碰不到上限。次数的算法相同：[第几次超过 `maxRetries` 就不再重试](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3944)，`auto_retry_start` 里的 [`maxAttempts` 就是 `maxRetries`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3955)。
+**默认 3 次，2、4、8 秒，没有随机抖动。** [`settings.md`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/settings.md#L131) 的默认值是开、[最多 3 次](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/settings.md#L132)、[首次 2000 毫秒](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/settings.md#L133)、[上限 60000 毫秒](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/settings.md#L134)。等待由 [`retryDelayMs`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/retry.ts#L191) 算，[`policy.baseDelayMs * 2 ** Math.max(0, attempt - 1)`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/retry.ts#L192)，没有随机数，虽然字段的注释写着[「抖动之前」](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/retry.ts#L183)。上限的用法不同：pi [取等待和上限中较小的那个](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/retry.ts#L194)，等 60 秒照样重试；我们超过上限就放弃。默认 3 次时两边都碰不到上限。次数的算法相同：[第几次超过 `maxRetries` 就不再重试](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3944)，`auto_retry_start` 里的 [`maxAttempts` 就是 `maxRetries`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3955)。
 
 **这一层不读 `Retry-After`。** agent 层的等待[只由设置和次数算出](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3950)。读响应头 `retry-after-ms` 和 `retry-after` 的是另一层，模型客户端自己的重试 [`getRetryDelayMs`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/provider-retry.ts#L61)，服务器要求的等待[超过上限就直接报错](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/provider-retry.ts#L53)，没有这个头时[最多 8 秒，再乘一个随机的系数](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/provider-retry.ts#L75)，抖动在这里。可这一层[默认 0 次](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/settings.md#L136)，文档建议保持 0，理由是[客户端层的重试会拖住 pi，让它没法自己处理额度和用量的报错](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/settings.md#L139)。我们只有 agent 层这一层，第 2 章的客户端也不保留响应头，错误文字里只有状态码和正文。
 
-**事件的字段一样，取消和失败的显示不同。** 两个事件的类型定义是 [`auto_retry_start`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L235) 和 [`auto_retry_end`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L236)，字段名和我们的线上格式逐个对得上。成功的 `auto_retry_end` 在[下一条不是 `error` 的回答到来时发](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L1248)；用完次数时[带上最后的错误](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2083)；取消时 `finalError` 是 [`Retry cancelled`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3928)，我们是小写的 `retry cancelled`。pi 的交互模式在 `auto_retry_start` 时[把 Esc 换成取消重试](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3968)，显示一个带倒计时的状态行 [`Retrying (1/3) in 2s...`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/components/status-indicator.ts#L56)；`auto_retry_end` 只在失败时[显示 `Retry failed after N attempts: …`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3987)，成功时什么都不印，和我们一样。
+**事件的字段一样。** 两个事件的类型定义是 [`auto_retry_start`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L235) 和 [`auto_retry_end`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L236)，字段名和我们的线上格式逐个对得上。成功的 `auto_retry_end` 在[下一条不是 `error` 的回答到来时发](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L1248)；用完次数时[带上最后的错误](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2083)；取消时 `finalError` 是 [`Retry cancelled`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3928)，我们是小写的 `retry cancelled`。pi 的交互模式等待时[按 Esc 取消重试](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3968)，只在失败时[印一行错误](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3987)，成功时什么都不印，和我们一样。
 
 **等待用自己的取消信号，`abort` 也会触发它。** [`_prepareRetry`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3936) 为每次等待[新建一个 `AbortController`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3964)，带着它的信号去睡；[被打断就发取消的 `auto_retry_end`，不再重试](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3967)。[`abortRetry`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3981) 触发这个信号，会话的 [`abort` 也会调用它](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2620)，然后才中止 `Agent`。这和我们的 `abortSignal` 是一回事：等待的时候 `Agent` 没在运行，得由会话自己去叫醒。重试也同样在低层的运行结束之后发起：pi 在 [`agent.prompt` 返回后的循环里](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L1984)，`_handlePostAgentRun` 说要重试，就[调用 `agent.continue()`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L1988)，每次重试是一次新的低层运行。
 
@@ -889,7 +903,7 @@ ok  	afz/tools	11.487s
 
 **截断时一个都不执行，那句话逐字相同。** pi 的循环在[回答以 `length` 结束时，把所有工具调用交给 `failToolCallsFromTruncatedMessage`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts#L273)，注释是：被截断的回答里每个调用都可能带着截断的参数，全部判失败，不去执行可能坏掉的调用。函数的说明给了原因：流式到达的参数最后由[一个尽力补全的 JSON 解析器收尾](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts#L483)，截断的回答可能产生能解析、能通过校验、内容却不完整的参数，试验 4 第二次运行模拟的就是这种。结果的文字[就是我们用的那句](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts#L503)，之后[循环照常继续](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts#L512)，让模型重发。
 
-**溢出的识别更多，还有「静默溢出」。** [`OVERFLOW_PATTERNS`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/overflow.ts#L39) 有二十多条，文件开头的注释[逐家列出了原话](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/overflow.ts#L11)。还有一张[排除表](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/overflow.ts#L82)：带 `rate limit`、`too many requests` 的不算溢出，注释举的例子是一条限流报错里恰好有 `Too many tokens`。我们反过来，溢出优先。除了报错，[`isContextOverflow`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/overflow.ts#L144) 还认两种不报错的：回答正常结束，[用量却超过了窗口](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/overflow.ts#L159)，这是静默溢出，有的接口把超出的部分直接截掉；回答以 `length` 结束、[一个 token 都没输出、输入占满了窗口](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/overflow.ts#L167)。静默溢出的回答是完整的，pi [只压缩，不重试](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3185)。另外，以 `length` 结束而输出[没达到本来的上限](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/overflow.ts#L186)，文档也算作[可以压缩一次再重试的情况](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/compaction.md#L39)。我们只认报错。
+**溢出的识别更多，还有「静默溢出」。** [`OVERFLOW_PATTERNS`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/overflow.ts#L39) 有二十多条，文件开头的注释[逐家列出了原话](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/overflow.ts#L11)。还有一张[排除表](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/overflow.ts#L82)：带 `rate limit`、`too many requests` 的不算溢出，注释举的例子是一条限流报错里恰好有 `Too many tokens`。我们反过来，溢出优先。除了报错，[`isContextOverflow`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/overflow.ts#L144) 还认两种不报错的：回答正常结束，[用量却超过了窗口](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/overflow.ts#L159)，这是静默溢出；回答以 `length` 结束、[一个 token 都没输出、输入占满了窗口](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/overflow.ts#L167)，注释说这是服务器把过长的输入截到窗口那么大，没地方写回答了。静默溢出的回答是完整的，pi [只压缩，不重试](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3185)。另外，以 `length` 结束而输出[没达到本来的上限](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/overflow.ts#L186)，文档也算作[可以压缩一次再重试的情况](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/compaction.md#L39)。我们只认报错。
 
 **压缩重试只给一次机会。** pi 用一个标志 [`_overflowRecoveryAttempted`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L439)：第一次溢出时[置上，去掉失败的回答，压缩，成功就重试](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3212)；标志已经置上又溢出，就发一个 `compaction_end`，带着 [`Context overflow recovery failed after one compact-and-retry attempt. Try reducing context or switching to a larger-context model.`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3191)，不再处理。标志在[一条用户消息开始时](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L1188)，或者[一条不是 `error`、`length` 的回答到来时](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L1242)清掉。我们的 `compacted` 每次 `Prompt` 从头算，第二次溢出时不发额外的事件，只留着那条出错的回答。文档还写了压缩失败或被取消时的做法：[去掉失败回答的记录保留，不追加压缩记录，也不重试](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/compaction.md#L98)。
 
