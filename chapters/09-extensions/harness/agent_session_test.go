@@ -464,3 +464,62 @@ func TestCreateAgentSessionReportsAFailedRepair(t *testing.T) {
 		t.Errorf("CreateAgentSession returned %v, want an error naming call_1", err)
 	}
 }
+
+func TestAgentSessionRunBash(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	faux := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "看到了"}))
+	s := newSavedSession(t, dir, faux, openSession(t, path))
+
+	got, err := s.RunBash(context.Background(), "echo hi")
+	if err != nil {
+		t.Fatalf("RunBash returned %v", err)
+	}
+	if want := (harness.BashExecutionMessage{Command: "echo hi", Output: "hi\n", ExitCode: 0}); got != want {
+		t.Errorf("RunBash returned %#v, want %#v", got, want)
+	}
+	if roles := fileRoles(t, path); !slices.Equal(roles, []ai.Role{harness.RoleBashExecution}) {
+		t.Errorf("file holds roles %v, want [bashExecution]", roles)
+	}
+	failed, err := s.RunBash(context.Background(), "pwd; exit 3")
+	if err != nil {
+		t.Fatalf("RunBash returned %v", err)
+	}
+	if failed.ExitCode != 3 || failed.Output != dir+"\n" {
+		t.Errorf("RunBash(pwd; exit 3) returned %#v, want exit code 3 and the session's directory", failed)
+	}
+
+	if err := s.Prompt(context.Background(), "看到了吗？"); err != nil {
+		t.Fatalf("Prompt returned %v", err)
+	}
+	sent := faux.Calls()[0].Messages
+	if len(sent) != 3 {
+		t.Fatalf("request carried %d messages, want 3: %#v", len(sent), sent)
+	}
+	if first, ok := sent[0].(ai.UserMessage); !ok || !strings.HasPrefix(first.Text, "Ran `echo hi`") {
+		t.Errorf("request starts with %#v, want the user message of the command", sent[0])
+	}
+	if sent[2] != (ai.UserMessage{Text: "看到了吗？"}) {
+		t.Errorf("request ends with %#v, want the prompt", sent[2])
+	}
+}
+
+func TestAgentSessionRunBashWhileRunning(t *testing.T) {
+	dir := t.TempDir()
+	s := newSession(t, dir, ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "好"})))
+	var busyErr error
+	s.Subscribe(func(e agent.AgentEvent) {
+		if e.Type() == "agent_start" {
+			_, busyErr = s.RunBash(context.Background(), "touch ran")
+		}
+	})
+	if err := s.Prompt(context.Background(), "你好"); err != nil {
+		t.Fatalf("Prompt returned %v", err)
+	}
+	if !errors.Is(busyErr, agent.ErrBusy) {
+		t.Errorf("RunBash during a run returned %v, want ErrBusy", busyErr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ran")); !os.IsNotExist(err) {
+		t.Errorf("Stat(ran) returned %v, want the command not to have run", err)
+	}
+}

@@ -295,3 +295,25 @@ func TestRunContinueFalseStartsANewSession(t *testing.T) {
 		t.Errorf("home holds session files %v, want two", files)
 	}
 }
+
+func TestRunProtectsPaths(t *testing.T) {
+	faux := ai.NewFaux(
+		ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "write", Arguments: []byte(`{"path":".env","content":"KEY=1"}`)}),
+		ai.FauxMessage(ai.TextContent{Text: "写不了"}),
+	)
+	d, stdout, stderr := testDeps(t, fullEnv, faux)
+	if code := run(context.Background(), []string{"--no-session", "-p", "把 KEY=1 写进 .env"}, d); code != 0 {
+		t.Fatalf("run returned %d, want 0; stderr: %s", code, stderr)
+	}
+	if stdout.String() != "写不了\n" {
+		t.Errorf("stdout is %q, want the answer", stdout.String())
+	}
+	dir, _ := d.Getwd()
+	if _, err := os.Stat(filepath.Join(dir, ".env")); !os.IsNotExist(err) {
+		t.Errorf("Stat(.env) returned %v, want the write blocked", err)
+	}
+	sent := faux.Calls()[1].Messages
+	if got := sent[len(sent)-1]; got != (ai.ToolResultMessage{ToolCallID: "call_1", ToolName: "write", Text: `Path ".env" is protected`, IsError: true}) {
+		t.Errorf("tool result is %#v, want the protected-path error", got)
+	}
+}

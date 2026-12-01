@@ -27,7 +27,9 @@ const (
 	quitCommand   = "/quit"
 	treeCommand   = "/tree"
 	branchCommand = "/branch" // followed by an entry ID
+	bashMark      = "!"       // followed by a shell command the user runs themselves
 	busyNotice    = "(运行中不能用这条命令)"
+	bashBusy      = "(运行中不能执行 ! 命令)"
 	steeredNotice = "(已插话，这一轮结束后送到)"
 	heldNotice    = "(有插话还没送到，会和你的下一条消息一起发出)"
 	resultRunes   = 80 // how much of a tool result's first line is shown
@@ -35,9 +37,11 @@ const (
 
 // RunInteractive reads lines until the input ends or the user quits.
 //
-// One goroutine reads In and one listener forwards events; both only send into
-// channels. Everything else, the "is a run active" state and every write to
-// Out, belongs to the loop below, so no two decisions can race.
+// One goroutine reads In, one listener forwards events and the bound UI forwards
+// notifications; all three only send into channels. Everything else, the "is a
+// run active" state and every write to Out, belongs to the loop below, so no two
+// decisions can race. A line starting with "!" runs as a shell command, which
+// counts as a run: lines typed meanwhile are steered and Ctrl+C aborts it.
 //
 // A second Interrupt while the first abort is still in progress returns at once:
 // it is the way out when a tool ignores cancellation. The run's goroutine is then
@@ -56,6 +60,10 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 		}
 	})
 	defer unsubscribe()
+	// Unbuffered for the same reason as events: a notification from a handler is
+	// shown before anything the run does after it.
+	notices := make(chan string)
+	s.BindUI(interactiveUI{notices: notices, returned: returned})
 
 	lines := make(chan string)
 	inputEnded := make(chan error, 1)
@@ -66,11 +74,16 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 	go readLines(opts.In, lines, inputEnded, stopReading)
 
 	out := &display{w: opts.Out}
-	runDone := make(chan error, 1)
+	runDone := make(chan runResult, 1)
 	running := false
-	start := func(run func(context.Context) error) {
+	// cancelRun ends the context of the active run. The Agent's own Abort cannot
+	// reach a shell command run with RunBash; this reaches both.
+	cancelRun := context.CancelFunc(func() {})
+	start := func(run func(context.Context) runResult) {
 		running = true
-		go func() { runDone <- run(ctx) }()
+		var runCtx context.Context
+		runCtx, cancelRun = context.WithCancel(ctx)
+		go func() { runDone <- run(runCtx) }()
 	}
 	inputOpen := true
 	var inputErr error
@@ -80,6 +93,7 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 	abort := func() {
 		aborting = true
 		s.Abort()
+		cancelRun()
 	}
 	cancelled := ctx.Done()
 
@@ -110,6 +124,10 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 			case isSessionCommand(command):
 				branch(s, out, strings.TrimSpace(strings.TrimPrefix(command, branchCommand)))
 				out.prompt()
+			case strings.HasPrefix(command, bashMark) && running:
+				out.line(bashBusy)
+			case strings.HasPrefix(command, bashMark):
+				start(runBash(s, strings.TrimSpace(strings.TrimPrefix(command, bashMark))))
 			case running:
 				s.Steer(line)
 				out.line(steeredNotice)
@@ -117,9 +135,9 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 				// Lines steered into a run that then failed are still queued; through
 				// the same queue they reach the model before this one, in typed order.
 				s.Steer(line)
-				start(s.Continue)
+				start(agentRun(s.Continue))
 			default:
-				start(func(ctx context.Context) error { return s.Prompt(ctx, line) })
+				start(agentRun(func(ctx context.Context) error { return s.Prompt(ctx, line) }))
 			}
 
 		case err := <-inputEnded:
@@ -149,8 +167,16 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 		case e := <-events:
 			out.event(e)
 
-		case err := <-runDone:
+		case notice := <-notices:
+			out.line("[通知] " + notice)
+
+		case result := <-runDone:
 			running, aborting = false, false
+			cancelRun()
+			err := result.err
+			if result.bash != nil {
+				out.bash(*result.bash, err == nil)
+			}
 			if err != nil {
 				out.line("[出错] " + err.Error())
 			}
@@ -161,7 +187,7 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 			// starting the next run at once is what keeps it from being lost.
 			queued := s.HasQueuedMessages()
 			if err == nil && !endedBadly(s.Messages()) && queued {
-				start(s.Continue)
+				start(agentRun(s.Continue))
 				continue
 			}
 			if !inputOpen {
@@ -172,6 +198,39 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 			}
 			out.prompt()
 		}
+	}
+}
+
+// runResult is how a run ended; bash is set for a shell command run with RunBash.
+type runResult struct {
+	err  error
+	bash *harness.BashExecutionMessage
+}
+
+// agentRun adapts Prompt or Continue to start.
+func agentRun(run func(context.Context) error) func(context.Context) runResult {
+	return func(ctx context.Context) runResult { return runResult{err: run(ctx)} }
+}
+
+// runBash runs command for the user; what it printed is shown when the run ends.
+func runBash(s *harness.AgentSession, command string) func(context.Context) runResult {
+	return func(ctx context.Context) runResult {
+		message, err := s.RunBash(ctx, command)
+		return runResult{err: err, bash: &message}
+	}
+}
+
+// interactiveUI hands notifications to the main loop, which owns Out.
+type interactiveUI struct {
+	notices  chan<- string
+	returned <-chan struct{}
+}
+
+// Notify waits until the main loop has taken message; after RunInteractive returned it drops it.
+func (u interactiveUI) Notify(message string) {
+	select {
+	case u.notices <- message:
+	case <-u.returned:
 	}
 }
 
@@ -278,6 +337,16 @@ func (d *display) event(e agent.AgentEvent) {
 			tag = "[出错] "
 		}
 		d.line(tag + resultSummary(e.Result.Text))
+	}
+}
+
+// bash shows what a shell command printed and, when it finished on its own, a non-zero exit code.
+func (d *display) bash(m harness.BashExecutionMessage, finished bool) {
+	if m.Output != "" {
+		d.line(strings.TrimSuffix(m.Output, "\n"))
+	}
+	if finished && m.ExitCode != 0 {
+		d.line(fmt.Sprintf("[退出码 %d]", m.ExitCode))
 	}
 }
 

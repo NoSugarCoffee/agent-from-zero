@@ -16,6 +16,7 @@ import (
 
 	"afz/agent"
 	"afz/ai"
+	"afz/extensions/hello"
 	"afz/harness"
 	"afz/modes"
 	"afz/tools"
@@ -104,6 +105,17 @@ type interactiveRun struct {
 // with the coding tools and extra.
 func interactiveSession(t *testing.T, stream ai.StreamFunc, extra ...agent.Tool) *harness.AgentSession {
 	t.Helper()
+	return newInteractiveSession(t, stream, extra, nil)
+}
+
+// extensionSession is interactiveSession with extensions instead of extra tools.
+func extensionSession(t *testing.T, stream ai.StreamFunc, extensions ...harness.Extension) *harness.AgentSession {
+	t.Helper()
+	return newInteractiveSession(t, stream, nil, extensions)
+}
+
+func newInteractiveSession(t *testing.T, stream ai.StreamFunc, extra []agent.Tool, extensions []harness.Extension) *harness.AgentSession {
+	t.Helper()
 	dir := t.TempDir()
 	files := map[string]string{"a.txt": "第一行\n第二行\n", "long.txt": strings.Repeat("x", 100) + "\n"}
 	for name, content := range files {
@@ -117,6 +129,7 @@ func interactiveSession(t *testing.T, stream ai.StreamFunc, extra ...agent.Tool)
 		Tools:          append(tools.Coding(dir), extra...),
 		ContextCeiling: dir,
 		Session:        harness.InMemorySession(),
+		Extensions:     extensions,
 	})
 	if err != nil {
 		t.Fatalf("CreateAgentSession returned %v", err)
@@ -603,5 +616,64 @@ func TestInteractiveBranchWhileRunning(t *testing.T) {
 
 	if n := len(faux.Calls()); n != 1 {
 		t.Errorf("model called %d times, want 1: a command typed during a run is not steered", n)
+	}
+}
+
+func TestInteractiveBangRunsACommand(t *testing.T) {
+	faux := ai.NewFaux(text("看到了"), text("说完了"))
+	g := newGatedModel(faux, "2:start")
+	r := startInteractive(t, context.Background(), interactiveSession(t, g.Stream))
+
+	r.write("!echo hi\n")
+	at := r.waitOutput("> ", r.waitOutput("> hi\n", 0))
+	r.write("!exit 3\n")
+	at = r.waitOutput("> ", r.waitOutput("[退出码 3]\n", at))
+	r.write("看到了吗？\n")
+	at = r.waitOutput("> ", r.waitOutput("看到了\n", at))
+	sent := faux.Calls()[0].Messages
+	if first, ok := sent[0].(ai.UserMessage); !ok || !strings.HasPrefix(first.Text, "Ran `echo hi`") {
+		t.Errorf("the request after the command starts with %#v, want the user message of !echo hi", sent[0])
+	}
+
+	r.write("讲个故事\n")
+	r.waitReached(g, "2:start")
+	r.write("!ls\n")
+	r.waitOutput("(运行中不能执行 ! 命令)\n", at)
+	r.releaseModel(g)
+	r.waitOutput("> ", r.waitOutput("说完了\n", at))
+	r.closeInput()
+	r.waitNil()
+	if n := len(faux.Calls()); n != 2 {
+		t.Errorf("model called %d times, want 2: a ! line is not a prompt", n)
+	}
+}
+
+func TestInteractiveInterruptAbortsABangCommand(t *testing.T) {
+	s := interactiveSession(t, ai.NewFaux().Stream)
+	r := startInteractive(t, context.Background(), s)
+
+	r.write("!sleep 30\n")
+	// The refusal proves the command is running before the interrupt is sent.
+	r.write("!ls\n")
+	at := r.waitOutput("(运行中不能执行 ! 命令)\n", 0)
+	r.sendInterrupt()
+	r.waitOutput("> ", r.waitOutput("aborted", at))
+	r.closeInput()
+	r.waitNil()
+	if n := len(s.Messages()); n != 0 {
+		t.Errorf("transcript has %d messages, want 0: an aborted command is not recorded", n)
+	}
+}
+
+func TestInteractiveExtensionCommandAndNotify(t *testing.T) {
+	faux := ai.NewFaux()
+	r := startInteractive(t, context.Background(), extensionSession(t, faux.Stream, hello.Extension))
+
+	r.write("/hello 铁头\n")
+	r.waitOutput("> ", r.waitOutput("[通知] Hello, 铁头!\n", 0))
+	r.closeInput()
+	r.waitNil()
+	if n := len(faux.Calls()); n != 0 {
+		t.Errorf("model called %d times, want 0", n)
 	}
 }

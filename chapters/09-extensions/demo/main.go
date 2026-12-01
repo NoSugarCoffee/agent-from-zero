@@ -1,13 +1,14 @@
-// Command demo shows sessions offline against a scripted model. By default it
-// saves a conversation to a session file, continues it from the file in a new
-// session object, and branches from an earlier entry. With -i it starts the
-// interactive mode on a fake model that answers slowly enough to try a steering
-// line or Ctrl+C mid-answer; the session lives in memory, so /tree and /branch
-// can be tried without leaving a file behind.
+// Command demo shows extensions offline against a scripted model. By default it
+// runs four short sessions with the hello and protectedpaths extensions: a tool
+// an extension adds, a write the guard blocks, a command the user runs with "!",
+// and a slash command. With -i it starts the interactive mode on a fake model
+// that answers slowly enough to try a steering line or Ctrl+C mid-answer, with
+// the same two extensions; try "/hello 铁头" or "!cat hello.sh".
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"iter"
@@ -18,7 +19,10 @@ import (
 	"sync"
 	"time"
 
+	"afz/agent"
 	"afz/ai"
+	"afz/extensions/hello"
+	"afz/extensions/protectedpaths"
 	"afz/harness"
 	"afz/modes"
 	"afz/tools"
@@ -34,105 +38,149 @@ func main() {
 }
 
 func run(interactive bool) error {
-	tmp, err := os.MkdirTemp("", "afz-demo-")
+	dir, err := os.MkdirTemp("", "afz-demo-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmp)
-	// On macOS the temp dir is reached through a symlink and the system prompt
-	// names the resolved path; resolving once means one replacement hides every spelling.
-	dir, err := filepath.EvalSymlinks(tmp)
-	if err != nil {
-		return err
-	}
+	defer os.RemoveAll(dir)
 	if err := os.WriteFile(filepath.Join(dir, "hello.sh"), []byte("echo hello\n"), 0o644); err != nil {
 		return err
 	}
 	if interactive {
 		return runInteractive(dir)
 	}
+	ctx := context.Background()
 
-	path := filepath.Join(dir, "sessions", "demo.jsonl")
-
-	fmt.Println("== 第一次运行 ==")
-	first, err := harness.OpenSession(path)
+	fmt.Println("== 扩展加的工具 ==")
+	s, err := newSession(dir, ai.NewFaux(
+		ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "hello", Arguments: []byte(`{"name":"铁头"}`)}),
+		ai.FauxMessage(ai.TextContent{Text: "打过招呼了。"}),
+	).Stream)
 	if err != nil {
 		return err
 	}
-	s, err := newSession(dir, maskPath(ai.NewFaux(
-		ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "read", Arguments: []byte(`{"path":"hello.sh"}`)}),
-		ai.FauxMessage(ai.TextContent{Text: "hello.sh 只有一行：echo hello，运行它会打印 hello。"}),
-	).Stream, dir), first)
-	if err != nil {
+	fmt.Println(toolsSection(s.SystemPrompt()))
+	s.Subscribe(printEvent)
+	if err := s.Prompt(ctx, "跟铁头打个招呼"); err != nil {
 		return err
 	}
-	if err := s.Prompt(context.Background(), "hello.sh 是做什么的？"); err != nil {
-		return err
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	fmt.Println("会话文件：")
-	os.Stdout.Write(data)
 
 	fmt.Println()
-	fmt.Println("== 退出，再启动，继续 ==")
-	// Nothing of the first session object is reused: the file is all that carries over.
-	reopened, err := harness.OpenSession(path)
+	fmt.Println("== 被拦下的写入 ==")
+	s, err = newSession(dir, ai.NewFaux(
+		ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "write", Arguments: []byte(`{"path":".env","content":"KEY=1\n"}`)}),
+		ai.FauxMessage(ai.TextContent{Text: ".env 受保护，我没有写进去。"}),
+	).Stream)
 	if err != nil {
 		return err
 	}
-	faux := ai.NewFaux(
-		ai.FauxMessage(ai.TextContent{Text: "在终端里输入 sh hello.sh。"}),
-		ai.FauxMessage(ai.TextContent{Text: "可以，把 echo hello 改成 echo 你好。"}),
-	)
-	s, err = newSession(dir, maskPath(faux.Stream, dir), reopened)
+	s.Subscribe(printEvent)
+	if err := s.Prompt(ctx, "把 KEY=1 写进 .env"); err != nil {
+		return err
+	}
+	exists := "存在"
+	if _, err := os.Stat(filepath.Join(dir, ".env")); errors.Is(err, os.ErrNotExist) {
+		exists = "不存在"
+	}
+	fmt.Println(".env " + exists)
+
+	fmt.Println()
+	fmt.Println("== 你自己跑的命令 ==")
+	faux := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "它打印 hello。"}))
+	s, err = newSession(dir, faux.Stream)
 	if err != nil {
 		return err
 	}
-	if err := s.Prompt(context.Background(), "怎么运行它？"); err != nil {
+	fmt.Println("> !cat hello.sh")
+	result, err := s.RunBash(ctx, "cat hello.sh")
+	if err != nil {
 		return err
 	}
-	sent := faux.Calls()[0].Messages
+	fmt.Print(result.Output)
+	if err := s.Prompt(ctx, "这个脚本做什么？"); err != nil {
+		return err
+	}
 	var roles []string
-	for _, m := range sent {
+	for _, m := range s.Messages() {
 		roles = append(roles, string(m.Role()))
 	}
-	fmt.Printf("模型这一次收到了 %d 条消息：%s\n", len(sent), strings.Join(roles, "、"))
+	fmt.Printf("对话里的消息：%s\n", strings.Join(roles, "、"))
+	fmt.Println("模型这一次收到的消息：")
+	for _, m := range faux.Calls()[0].Messages {
+		fmt.Printf("  %s：%s\n", m.Role(), firstLine(m))
+	}
 
 	fmt.Println()
-	fmt.Println("== 从较早的记录分支 ==")
-	fmt.Println("回到第一轮的最后一条助手消息（记录 4），换一个问题。")
-	if err := s.Branch("4"); err != nil {
+	fmt.Println("== 命令 ==")
+	faux = ai.NewFaux()
+	s, err = newSession(dir, faux.Stream)
+	if err != nil {
 		return err
 	}
-	if err := s.Prompt(context.Background(), "能让它打印「你好」吗？"); err != nil {
+	s.BindUI(printUI{})
+	fmt.Println("> /hello 铁头")
+	if err := s.Prompt(ctx, "/hello 铁头"); err != nil {
 		return err
 	}
-	fmt.Print(harness.RenderTree(s.SessionManager()))
+	fmt.Printf("模型被请求了 %d 次\n", len(faux.Calls()))
 	return nil
 }
 
-func newSession(dir string, stream ai.StreamFunc, session *harness.SessionManager) (*harness.AgentSession, error) {
+func newSession(dir string, stream ai.StreamFunc) (*harness.AgentSession, error) {
 	return harness.CreateAgentSession(harness.SessionOptions{
 		Cwd:            dir,
 		Stream:         stream,
 		Tools:          tools.Coding(dir),
 		ContextCeiling: dir,
-		Session:        session,
+		Session:        harness.InMemorySession(),
+		Extensions:     []harness.Extension{hello.Extension, protectedpaths.New()},
 	})
 }
 
-// maskPath shows the model /work instead of the temp dir. The faux model counts
-// the system prompt into the usage it reports, and the real temp path differs
-// in length from run to run and machine to machine.
-func maskPath(stream ai.StreamFunc, dir string) ai.StreamFunc {
-	return func(ctx context.Context, req ai.Context) iter.Seq[ai.AssistantEvent] {
-		req.SystemPrompt = strings.ReplaceAll(req.SystemPrompt, dir, "/work")
-		return stream(ctx, req)
+// toolsSection returns the <tools> block of a system prompt; the rest names the temp dir.
+func toolsSection(systemPrompt string) string {
+	start := strings.Index(systemPrompt, "<tools>")
+	end := strings.Index(systemPrompt, "</tools>") + len("</tools>")
+	return systemPrompt[start:end]
+}
+
+// printEvent shows a run the way the interactive mode does: tool calls, their results and the answer.
+func printEvent(e agent.AgentEvent) {
+	switch e := e.(type) {
+	case agent.ToolExecutionStart:
+		fmt.Printf("[工具] %s %s\n", e.ToolName, e.Args)
+	case agent.ToolExecutionEnd:
+		tag := "[结果]"
+		if e.Result.IsError {
+			tag = "[出错]"
+		}
+		fmt.Println(tag, e.Result.Text)
+	case agent.MessageEnd:
+		if m, ok := e.Message.(ai.AssistantMessage); ok && m.Text() != "" {
+			fmt.Println("[助手]", m.Text())
+		}
 	}
 }
+
+// firstLine is the first line of a message's text.
+func firstLine(m ai.Message) string {
+	var text string
+	switch m := m.(type) {
+	case ai.UserMessage:
+		text = m.Text
+	case ai.AssistantMessage:
+		text = m.Text()
+	case ai.ToolResultMessage:
+		text = m.Text
+	}
+	first, _, _ := strings.Cut(text, "\n")
+	return first
+}
+
+// printUI is the UI of the demo: every notification becomes a line.
+type printUI struct{}
+
+func (printUI) Notify(message string) { fmt.Println("[通知]", message) }
 
 func runInteractive(dir string) error {
 	model := &slowModel{
@@ -143,14 +191,14 @@ func runInteractive(dir string) error {
 		},
 		afterTool: ai.FauxMessage(ai.TextContent{Text: "看过了：hello.sh 只有一行，内容是 echo hello，运行它会在终端打印 hello。刚才的 [工具] 和 [结果] 两行，就是我调用 read 工具读文件、拿回结果的过程。读完之后，我才根据结果写出这段回答。"}),
 	}
-	s, err := newSession(dir, model.Stream, harness.InMemorySession())
+	s, err := newSession(dir, model.Stream)
 	if err != nil {
 		return err
 	}
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
 	defer signal.Stop(interrupts)
-	fmt.Println("== 交互模式（假模型，会话只在内存里，可以试 /tree 和 /branch <id>）==")
+	fmt.Println("== 交互模式（假模型，会话只在内存里；可以试 /hello 铁头、!cat hello.sh、/tree 和 /branch <id>）==")
 	return modes.RunInteractive(context.Background(), s, modes.InteractiveOptions{
 		In:        os.Stdin,
 		Out:       os.Stdout,

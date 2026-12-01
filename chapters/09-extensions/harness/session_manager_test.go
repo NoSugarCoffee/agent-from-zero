@@ -449,3 +449,15 @@ func TestSessionFailedWriteNeverReusesAnID(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionStoresBashExecution(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	messages := []agent.AgentMessage{
+		harness.BashExecutionMessage{Command: "ls", Output: "a.txt\n", ExitCode: 0},
+		ai.UserMessage{Text: "看到了吗？"},
+	}
+	appendAll(t, openSession(t, path), messages...)
+	if got := openSession(t, path).BuildContext(); !reflect.DeepEqual(got, messages) {
+		t.Errorf("reopened BuildContext() = %#v, want %#v", got, messages)
+	}
+}

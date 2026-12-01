@@ -536,3 +536,39 @@ func TestAgentPassesHooksToTheLoop(t *testing.T) {
 		t.Errorf("after Continue: ConvertToLLM, TransformContext, BeforeToolCall, AfterToolCall ran %v times, want [2 2 1 1]", got)
 	}
 }
+
+func TestAgentAppendMessage(t *testing.T) {
+	faux := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "说完了"}))
+	a := agent.NewAgent(agent.AgentOptions{SystemPrompt: "", Tools: nil, Messages: []agent.AgentMessage{user("你好")}, Stream: faux.Stream})
+	events := 0
+	a.Subscribe(func(agent.AgentEvent) { events++ })
+
+	if err := a.AppendMessage(user("我自己跑了个命令")); err != nil {
+		t.Fatalf("AppendMessage returned %v", err)
+	}
+	if got, want := a.Messages(), []agent.AgentMessage{user("你好"), user("我自己跑了个命令")}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Messages() = %#v, want %#v", got, want)
+	}
+	if events != 0 {
+		t.Errorf("AppendMessage emitted %d events, want none", events)
+	}
+	if n := len(faux.Calls()); n != 0 {
+		t.Errorf("model called %d times, want 0", n)
+	}
+
+	var busyErr error
+	a.Subscribe(func(e agent.AgentEvent) {
+		if e.Type() == "agent_start" {
+			busyErr = a.AppendMessage(user("插队"))
+		}
+	})
+	if err := promptWithin(t, a, context.Background(), user("再来")); err != nil {
+		t.Fatalf("Prompt returned %v", err)
+	}
+	if !errors.Is(busyErr, agent.ErrBusy) {
+		t.Errorf("AppendMessage during a run returned %v, want ErrBusy", busyErr)
+	}
+	if n := len(a.Messages()); n != 4 {
+		t.Errorf("transcript has %d messages, want 4: the refused message must not be in it", n)
+	}
+}

@@ -159,7 +159,7 @@ func (m *SessionManager) decodeEntry(line []byte) (SessionEntry, error) {
 		}
 		entry.ParentID = *w.ParentID
 	}
-	message, err := ai.UnmarshalMessage(w.Message)
+	message, err := UnmarshalMessage(w.Message)
 	if err != nil {
 		return SessionEntry{}, fmt.Errorf("entry %s: %w", w.ID, err)
 	}
@@ -449,6 +449,8 @@ func entrySummary(message agent.AgentMessage) string {
 		text, calls = m.Text(), m.ToolCalls()
 	case ai.ToolResultMessage:
 		text = m.Text
+	case BashExecutionMessage:
+		text = "!" + m.Command
 	}
 	// A tool result's closing newline would become a trailing space.
 	text = strings.ReplaceAll(strings.TrimSpace(text), "\n", " ")

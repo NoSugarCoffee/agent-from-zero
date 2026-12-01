@@ -202,6 +202,19 @@ func (a *Agent) SetMessages(messages []AgentMessage) error {
 	return nil
 }
 
+// AppendMessage adds a message to the transcript without running the model. It returns ErrBusy while a run is active.
+func (a *Agent) AppendMessage(message AgentMessage) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// A run appends to the transcript too; a message slipped in mid-run would
+	// land between a tool call and its result.
+	if a.cancel != nil {
+		return ErrBusy
+	}
+	a.messages = append(a.messages, message)
+	return nil
+}
+
 // IsStreaming reports whether a run is active.
 func (a *Agent) IsStreaming() bool {
 	a.mu.Lock()

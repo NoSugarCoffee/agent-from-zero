@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"afz/ai"
+	"afz/extensions/protectedpaths"
 	"afz/harness"
 	"afz/modes"
 	"afz/tools"
@@ -137,6 +138,7 @@ func newSession(d deps, choice sessionChoice) (*harness.AgentSession, error) {
 		Tools:          tools.Coding(cwd),
 		ContextCeiling: d.ContextCeiling,
 		Session:        m,
+		Extensions:     []harness.Extension{protectedpaths.New()},
 	})
 }
 

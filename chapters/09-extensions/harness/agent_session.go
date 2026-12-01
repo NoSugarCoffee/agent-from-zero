@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 
 	"afz/agent"
 	"afz/ai"
+	"afz/tools"
 )
 
 // SessionOptions configures CreateAgentSession.
@@ -19,6 +22,7 @@ type SessionOptions struct {
 	Tools          []agent.Tool
 	ContextCeiling string          // passed to LoadContextFiles
 	Session        *SessionManager // required; InMemorySession() when nothing should be saved
+	Extensions     []Extension     // called in this order
 }
 
 // AgentSession is the harness around one Agent. Every interface talks to this object.
@@ -26,13 +30,21 @@ type AgentSession struct {
 	agent        *agent.Agent
 	systemPrompt string
 	session      *SessionManager
+	cwd          string
+	extensions   *ExtensionAPI
 
+	// saveMu orders every append to the session file, so the file holds the
+	// messages in the order of the transcript.
 	saveMu sync.Mutex
 	// saveErr is the first failed save of the run in flight; the call that ran it takes it.
 	saveErr error
+
+	// uiMu guards ui: a mode binds it while handlers read it on the run's goroutine.
+	uiMu sync.Mutex
+	ui   UI // nil until BindUI
 }
 
-// CreateAgentSession loads the context files, builds the system prompt and creates the Agent.
+// CreateAgentSession loads the extensions and the context files, builds the system prompt and creates the Agent.
 func CreateAgentSession(opts SessionOptions) (*AgentSession, error) {
 	if opts.Cwd == "" {
 		return nil, errors.New("harness: SessionOptions.Cwd is empty; set it to the directory the agent works in")
@@ -56,27 +68,40 @@ func CreateAgentSession(opts SessionOptions) (*AgentSession, error) {
 		return nil, errors.New("harness: SessionOptions.Session is nil; pass OpenSession(path), or InMemorySession() when nothing should be saved")
 	}
 
+	extensions, err := loadExtensions(opts.Tools, opts.Extensions)
+	if err != nil {
+		return nil, err
+	}
 	files, err := LoadContextFiles(cwd, opts.ContextCeiling)
 	if err != nil {
 		return nil, err
 	}
-	systemPrompt := BuildSystemPrompt(PromptOptions{Tools: opts.Tools, ContextFiles: files, Cwd: cwd})
+	systemPrompt := BuildSystemPrompt(PromptOptions{Tools: extensions.tools, ContextFiles: files, Cwd: cwd})
 	if err := answerOpenCalls(opts.Session); err != nil {
 		return nil, err
 	}
 	s := &AgentSession{
-		agent: agent.NewAgent(agent.AgentOptions{
-			SystemPrompt: systemPrompt,
-			Tools:        opts.Tools,
-			Messages:     opts.Session.BuildContext(),
-			Stream:       opts.Stream,
-		}),
 		systemPrompt: systemPrompt,
 		session:      opts.Session,
+		cwd:          cwd,
+		extensions:   extensions,
 	}
+	s.agent = agent.NewAgent(agent.AgentOptions{
+		SystemPrompt:     systemPrompt,
+		Tools:            extensions.tools,
+		Messages:         opts.Session.BuildContext(),
+		Stream:           opts.Stream,
+		ConvertToLLM:     ConvertToLLM,
+		TransformContext: s.transformContext,
+		BeforeToolCall:   s.beforeToolCall,
+		AfterToolCall:    s.afterToolCall,
+	})
 	// Subscribed before anyone else can, so every other listener sees a
 	// message_end whose line is already in the file.
 	s.agent.Subscribe(s.save)
+	for _, handler := range extensions.onEvent {
+		s.agent.Subscribe(handler)
+	}
 	return s, nil
 }
 
@@ -142,8 +167,102 @@ func (s *AgentSession) finishRun(err error) error {
 
 // Prompt sends text as a user message and blocks until the run ends. How the run ended is in
 // Messages; an error means the run could not start or its messages could not be saved.
+//
+// Text that names a registered command, "/name rest of the line", runs that command
+// instead, with the rest trimmed as its arguments, and returns the command's error.
 func (s *AgentSession) Prompt(ctx context.Context, text string) error {
+	if command, args, ok := s.findCommand(text); ok {
+		return s.runCommand(ctx, command, args)
+	}
 	return s.finishRun(s.agent.Prompt(ctx, ai.UserMessage{Text: text}))
+}
+
+// findCommand returns the command text names; ok is false for any other text,
+// which then goes to the model as it is.
+func (s *AgentSession) findCommand(text string) (command Command, args string, ok bool) {
+	rest, isCommand := strings.CutPrefix(text, "/")
+	if !isCommand {
+		return Command{}, "", false
+	}
+	name, args, _ := strings.Cut(rest, " ")
+	for _, command := range s.extensions.commands {
+		if command.Name == name {
+			return command, strings.TrimSpace(args), true
+		}
+	}
+	return Command{}, "", false
+}
+
+// runCommand runs command and turns a panic into an error, as the loop does for a tool hook:
+// a broken extension must not end the program.
+func (s *AgentSession) runCommand(ctx context.Context, command Command, args string) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("command /%s panicked: %v", command.Name, r)
+		}
+	}()
+	return command.Run(ctx, args, s.extensionContext())
+}
+
+// RunBash runs a shell command for the user, outside any model turn, and records it in the transcript
+// and the session file. It returns agent.ErrBusy while a run is active.
+//
+// A command that bash could not start, or that ctx aborted, is not recorded. In
+// every case where the command ran, the returned message holds what it printed.
+func (s *AgentSession) RunBash(ctx context.Context, command string) (BashExecutionMessage, error) {
+	// Checked first so a command typed during a run never runs; AppendMessage
+	// below checks again for a run that started while the command ran.
+	if s.agent.IsStreaming() {
+		return BashExecutionMessage{}, agent.ErrBusy
+	}
+	result, err := tools.RunCommand(ctx, s.cwd, command, 0)
+	message := BashExecutionMessage{
+		Command:  command,
+		Output:   tools.TruncateTail(result.Output, tools.MaxLines, tools.MaxBytes).Text,
+		ExitCode: result.ExitCode,
+	}
+	switch {
+	// Checked before err: an abort that comes before bash has started is an error from Start.
+	case ctx.Err() != nil:
+		return message, fmt.Errorf("harness: command %q aborted: %w", command, ctx.Err())
+	case err != nil:
+		return BashExecutionMessage{}, fmt.Errorf("harness: run %q: %w", command, err)
+	}
+
+	// Held across both appends: a run starting in between saves its first
+	// message only after this one, the order in which the transcript holds them.
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+	if err := s.agent.AppendMessage(message); err != nil {
+		return message, err
+	}
+	if _, err := s.session.AppendMessage(message); err != nil {
+		if resetErr := s.agent.SetMessages(s.session.BuildContext()); resetErr != nil {
+			return message, fmt.Errorf("save session: %w; the transcript could not be reset to the saved messages: %v", err, resetErr)
+		}
+		return message, fmt.Errorf("save session: %w", err)
+	}
+	return message, nil
+}
+
+// BindUI gives the session the UI of the mode that drives it.
+func (s *AgentSession) BindUI(ui UI) {
+	s.uiMu.Lock()
+	defer s.uiMu.Unlock()
+	s.ui = ui
+}
+
+// Commands lists the registered slash commands in registration order.
+func (s *AgentSession) Commands() []Command { return slices.Clone(s.extensions.commands) }
+
+// extensionContext is what a handler is told right now; a mode may bind its UI at any time.
+func (s *AgentSession) extensionContext() ExtensionContext {
+	s.uiMu.Lock()
+	defer s.uiMu.Unlock()
+	if s.ui == nil {
+		return ExtensionContext{UI: noUI{}, HasUI: false, Cwd: s.cwd}
+	}
+	return ExtensionContext{UI: s.ui, HasUI: true, Cwd: s.cwd}
 }
 
 // Steer queues text for delivery after the current turn.
