@@ -450,6 +450,36 @@ func TestSessionFailedWriteNeverReusesAnID(t *testing.T) {
 	}
 }
 
+func TestSessionRetriesAWriteThatToreTheHeader(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	m := openSession(t, path)
+	first := true
+	harness.SetOpenFile(m, func(name string, flag int, perm os.FileMode) (io.WriteCloser, error) {
+		f, err := os.OpenFile(name, flag, perm)
+		if err != nil {
+			return nil, err
+		}
+		if first {
+			first = false
+			return &failingFile{f: f, n: 10}, nil
+		}
+		return f, nil
+	})
+	if _, err := m.AppendMessage(ai.UserMessage{Text: "第一问"}); err == nil {
+		t.Fatal("first AppendMessage returned no error")
+	}
+	entry, err := m.AppendMessage(ai.UserMessage{Text: "重试"})
+	if err != nil {
+		t.Fatalf("retry AppendMessage returned %v", err)
+	}
+	if entry.ID != "1" {
+		t.Errorf("retry entry ID = %q, want 1", entry.ID)
+	}
+	if got := openSession(t, path).BuildContext(); !reflect.DeepEqual(got, []agent.AgentMessage{ai.UserMessage{Text: "重试"}}) {
+		t.Errorf("reopened BuildContext() = %#v, want the retried message", got)
+	}
+}
+
 func TestSessionStoresBashExecution(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.jsonl")
 	messages := []agent.AgentMessage{

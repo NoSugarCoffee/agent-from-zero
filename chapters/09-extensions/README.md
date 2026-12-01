@@ -610,7 +610,8 @@ func Extension(api *harness.ExtensionAPI) {
 				return harness.ToolCallResult{}
 			}
 			// ...
-			if !slices.ContainsFunc(patterns, func(p string) bool { return strings.Contains(args.Path, p) }) {
+			path := strings.ToLower(args.Path)
+			if !slices.ContainsFunc(patterns, func(p string) bool { return strings.Contains(path, p) }) {
 				return harness.ToolCallResult{}
 			}
 			if ec.HasUI {
@@ -619,7 +620,7 @@ func Extension(api *harness.ExtensionAPI) {
 			return harness.ToolCallResult{Block: true, Reason: `Path "` + args.Path + `" is protected`}
 ```
 
-不是 `write` 或 `edit` 就放行，试验 3 的 `bash` 就是从第一行溜过去的。省略的几行把参数解出 `path`。路径里含有任何一个模式就拦下，用的是 `strings.Contains`，子串匹配，所以 `sub/.git/config` 也拦。模式默认是 `DefaultPatterns`，也就是 `.env`、`.git/`、`node_modules/`。有人看着时，它还发一条通知。
+不是 `write` 或 `edit` 就放行，试验 3 的 `bash` 就是从第一行溜过去的。省略的几行把参数解出 `path`，并在扩展创建时把模式也转成小写。路径里含有任何一个模式就拦下，用的是转成小写后的 `strings.Contains`，所以 `sub/.git/config`、`.ENV` 和 `sub/.GIT/config` 都拦。模式默认是 `DefaultPatterns`，也就是 `.env`、`.git/`、`node_modules/`。有人看着时，它还发一条通知。
 
 工厂函数都调用完以后，`loadExtensions` 把登记的东西冻结起来，之后再调注册方法不起作用。然后查重名：
 
@@ -911,4 +912,6 @@ M harness/session_manager_test.go
 A harness/ui.go
 M modes/interactive.go
 M modes/interactive_test.go
+M modes/print.go
+M modes/print_test.go
 ```

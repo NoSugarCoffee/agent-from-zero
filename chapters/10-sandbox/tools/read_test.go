@@ -2,6 +2,7 @@ package tools_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,6 +54,9 @@ func TestReadOffsetAndLimit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "five.txt"), []byte("行1\n行2\n行3\n行4\n行5\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(root, "empty.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	read := []agent.Tool{tools.NewRead(newEnv(t, root))}
 	run := func(args string) ai.ToolResultMessage {
 		return agent.RunToolCall(context.Background(), read, ai.ToolCall{ID: "c", Name: "read", Arguments: []byte(args)})
@@ -68,6 +72,11 @@ func TestReadOffsetAndLimit(t *testing.T) {
 	}
 	if got := run(`{"path":"five.txt","offset":9}`); !got.IsError || got.Text != "Offset 9 is beyond end of file (5 lines total)" {
 		t.Fatalf("offset=9: %+v", got)
+	}
+	for _, offset := range []int{0, 1} {
+		if got := run(fmt.Sprintf(`{"path":"empty.txt","offset":%d}`, offset)); got.IsError || got.Text != "" {
+			t.Errorf("empty file offset=%d: %+v", offset, got)
+		}
 	}
 }
 

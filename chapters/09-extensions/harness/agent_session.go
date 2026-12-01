@@ -158,6 +158,9 @@ func (s *AgentSession) finishRun(err error) error {
 	}
 	// The transcript holds messages the file lacks. Back to what the file holds,
 	// or the next run would be saved after a conversation the model never saw.
+	// If a tool result was the lost message, first leave the saved tool call's
+	// branch so the reset transcript does not contain an unanswered call.
+	s.session.rewindOpenCallsAtLeaf()
 	// It fails only if another goroutine started a run since this one ended.
 	if err := s.agent.SetMessages(s.session.BuildContext()); err != nil {
 		return fmt.Errorf("save session: %w; the transcript could not be reset to the saved messages: %v", saveErr, err)

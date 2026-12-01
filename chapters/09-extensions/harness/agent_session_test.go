@@ -3,6 +3,7 @@ package harness_test
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -404,6 +405,36 @@ func TestAgentSessionResetsTheTranscriptAfterASaveFailure(t *testing.T) {
 	}
 	if got, want := openSession(t, path).BuildContext(), s.Messages(); !reflect.DeepEqual(got, want) {
 		t.Errorf("reopened file holds\n%#v\nwant the transcript\n%#v", got, want)
+	}
+}
+
+func TestAgentSessionDropsSavedToolCallsWhenAResultCannotBeSaved(t *testing.T) {
+	dir := helloDir(t)
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	m := openSession(t, path)
+	writes := 0
+	harness.SetOpenFile(m, func(name string, flag int, perm os.FileMode) (io.WriteCloser, error) {
+		writes++
+		if writes == 3 {
+			return nil, errors.New("disk full")
+		}
+		return os.OpenFile(name, flag, perm)
+	})
+	faux := ai.NewFaux(
+		ai.FauxMessage(call("call_1", "read", `{"path":"hello.sh"}`)),
+		ai.FauxMessage(ai.TextContent{Text: "下一答"}),
+	)
+	s := newSavedSession(t, dir, faux, m)
+
+	if err := s.Prompt(context.Background(), "第一问"); err == nil || !strings.HasPrefix(err.Error(), "save session: ") {
+		t.Fatalf("first Prompt returned %v, want a save error", err)
+	}
+	if err := s.Prompt(context.Background(), "第二问"); err != nil {
+		t.Fatalf("second Prompt returned %v", err)
+	}
+	want := []ai.Message{ai.UserMessage{Text: "第一问"}, ai.UserMessage{Text: "第二问"}}
+	if got := faux.Calls()[1].Messages; !reflect.DeepEqual(got, want) {
+		t.Errorf("request after the save failure carried\n%#v\nwant no unanswered tool call:\n%#v", got, want)
 	}
 }
 

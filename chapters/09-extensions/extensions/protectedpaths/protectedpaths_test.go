@@ -61,6 +61,8 @@ func TestProtectedPathsBlocksWriteAndEdit(t *testing.T) {
 			call("call_2", "edit", `{"path":"sub/.git/config","oldText":"a","newText":"b"}`),
 			writeCall("call_3", "node_modules/x.js"),
 			writeCall("call_4", "notes.txt"),
+			writeCall("call_6", ".ENV"),
+			writeCall("call_7", "sub/.GIT/config"),
 		),
 		ai.FauxMessage(ai.TextContent{Text: "好"}),
 		ai.FauxMessage(call("call_5", "read", `{"path":".env"}`)),
@@ -71,7 +73,10 @@ func TestProtectedPathsBlocksWriteAndEdit(t *testing.T) {
 		t.Fatalf("Prompt returned %v", err)
 	}
 	got := results(faux, 2)
-	for id, path := range map[string]string{"call_1": ".env", "call_2": "sub/.git/config", "call_3": "node_modules/x.js"} {
+	for id, path := range map[string]string{
+		"call_1": ".env", "call_2": "sub/.git/config", "call_3": "node_modules/x.js",
+		"call_6": ".ENV", "call_7": "sub/.GIT/config",
+	} {
 		want := `Path "` + path + `" is protected`
 		if r := got[id]; !r.IsError || r.Text != want {
 			t.Errorf("%s on %s: result %#v, want the error %q", r.ToolName, path, r, want)

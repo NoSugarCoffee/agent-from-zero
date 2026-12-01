@@ -20,6 +20,9 @@ func New(patterns ...string) harness.Extension {
 	}
 	// A copy, so changing DefaultPatterns or the caller's slice later does not change a running session.
 	patterns = slices.Clone(patterns)
+	for i := range patterns {
+		patterns[i] = strings.ToLower(patterns[i])
+	}
 	return func(api *harness.ExtensionAPI) {
 		api.OnToolCall(func(ctx context.Context, e harness.ToolCallEvent, ec harness.ExtensionContext) harness.ToolCallResult {
 			if e.ToolName != "write" && e.ToolName != "edit" {
@@ -33,7 +36,8 @@ func New(patterns ...string) harness.Extension {
 			if err := json.Unmarshal(e.Args, &args); err != nil {
 				return harness.ToolCallResult{Block: true, Reason: "Could not read the path of this call: " + err.Error()}
 			}
-			if !slices.ContainsFunc(patterns, func(p string) bool { return strings.Contains(args.Path, p) }) {
+			path := strings.ToLower(args.Path)
+			if !slices.ContainsFunc(patterns, func(p string) bool { return strings.Contains(path, p) }) {
 				return harness.ToolCallResult{}
 			}
 			if ec.HasUI {

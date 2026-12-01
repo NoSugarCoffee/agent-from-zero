@@ -196,12 +196,16 @@ func (m *SessionManager) AppendMessage(message agent.AgentMessage) (SessionEntry
 func (m *SessionManager) writeLocked(entry SessionEntry) error {
 	var buf bytes.Buffer
 	flags := os.O_WRONLY | os.O_APPEND
+	headerBytes := 0
 	if !m.onDisk {
 		if err := os.MkdirAll(filepath.Dir(m.path), 0o755); err != nil {
 			return fmt.Errorf("harness: create the session directory: %w", err)
 		}
-		flags |= os.O_CREATE
+		// A previous first write may have left only part of the header. Replace
+		// that unusable file instead of appending another header after it.
+		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 		encodeLine(&buf, headerLine{Type: "session", Version: SessionVersion})
+		headerBytes = buf.Len()
 	} else if m.tornTail {
 		// Without it the new line would continue the half line and both would be lost.
 		buf.WriteByte('\n')
@@ -222,15 +226,17 @@ func (m *SessionManager) writeLocked(entry SessionEntry) error {
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
-	if n > 0 {
+	if n > 0 && n >= headerBytes {
 		m.onDisk = true
 		m.tornTail = buf.Bytes()[n-1] != '\n'
 		// The whole line may be in the file even when the write reports failure
 		// (a failed Close, a short write that missed only the newline). Handing
 		// out its id again would put the id in the file twice, and a file with a
 		// duplicate id does not load.
-		id, _ := strconv.Atoi(entry.ID)
-		m.lastID = max(m.lastID, id)
+		if n > headerBytes {
+			id, _ := strconv.Atoi(entry.ID)
+			m.lastID = max(m.lastID, id)
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("harness: append to the session file: %w; check that the disk has space and the file is writable", err)
@@ -372,6 +378,17 @@ func (m *SessionManager) openCallsAtLeaf() []ai.ToolCall {
 		calls = append(calls, open.call)
 	}
 	return calls
+}
+
+// rewindOpenCallsAtLeaf moves the leaf before the first assistant message with
+// an unanswered tool call. Saved descendants remain as another branch.
+func (m *SessionManager) rewindOpenCallsAtLeaf() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	open := openCalls(m.pathLocked(m.leafID))
+	if len(open) > 0 {
+		m.leafID = m.entries[m.index[open[0].entryID]].ParentID
+	}
 }
 
 // completedDescendantLocked returns the first entry below id whose path has every

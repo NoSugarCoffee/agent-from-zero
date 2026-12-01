@@ -641,7 +641,7 @@ type readArgs struct {
 			}
 ```
 
-`lastShown` 是交回去的最后一行的行号。只要它不是文件的最后一行，就加这句说明，被上限截住的和被 `limit` 拦住的都一样。试验 4 里它是 `[Showing lines 1-2000 of 3000. Use offset=2001 to continue.]`，模型下一次带着 `"offset":2001` 再调，就读到剩下的一千行。交回的是切开的半行时，`read` 另加一句说明，说第几行超过了 50 KB、只给了它的前 50 KB，剩下的用 `bash` 去读。`offset` 要是超过了文件的行数，`read` 报错，马上就试。
+`lastShown` 是交回去的最后一行的行号。只要它不是文件的最后一行，就加这句说明，被上限截住的和被 `limit` 拦住的都一样。试验 4 里它是 `[Showing lines 1-2000 of 3000. Use offset=2001 to continue.]`，模型下一次带着 `"offset":2001` 再调，就读到剩下的一千行。交回的是切开的半行时，`read` 另加一句说明，说第几行超过了 50 KB、只给了它的前 50 KB，剩下的用 `bash` 去读。`offset` 要是超过了文件的行数，`read` 报错；空文件没有第一行，`offset` 是 0 或 1 都交回空结果。
 
 **`write`**（`tools/write.go`）把一个文件整个写下去，参数是 `path` 和 `content`：
 

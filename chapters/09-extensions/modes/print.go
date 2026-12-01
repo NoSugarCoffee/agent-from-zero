@@ -15,10 +15,11 @@ import (
 // It returns an error when the run ended in error or aborted (nothing is written), or was cut off
 // by the output limit (the text is written first).
 func RunPrint(ctx context.Context, s *harness.AgentSession, prompt string, out io.Writer) error {
+	start := len(s.Messages())
 	if err := s.Prompt(ctx, prompt); err != nil {
 		return err
 	}
-	last, err := finalAnswer(s.Messages())
+	last, err := finalAnswer(s.Messages()[start:])
 	if err != nil {
 		return err
 	}

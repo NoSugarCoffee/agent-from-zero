@@ -358,19 +358,21 @@ func (m *SessionManager) AppendMessage(message agent.AgentMessage) (SessionEntry
 ```go
 	var buf bytes.Buffer
 	flags := os.O_WRONLY | os.O_APPEND
+	headerBytes := 0
 	if !m.onDisk {
 		if err := os.MkdirAll(filepath.Dir(m.path), 0o755); err != nil {
 			return fmt.Errorf("harness: create the session directory: %w", err)
 		}
-		flags |= os.O_CREATE
+		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 		encodeLine(&buf, headerLine{Type: "session", Version: SessionVersion})
+		headerBytes = buf.Len()
 	} else if m.tornTail {
 		// Without it the new line would continue the half line and both would be lost.
 		buf.WriteByte('\n')
 	}
 ```
 
-文件还不存在（`!m.onDisk`）时，先建好目录，这一次连会话头一起写。所以打开一个新会话不会马上建文件，一句话没说就退出，磁盘上什么都不留；第一条消息存进来时，会话头和它一起出现。文件结尾是半行（`tornTail`）时，先补一个换行。试验 2 里新记录能另起一行，靠的就是第 11 行。
+文件还没有完整的会话头（`!m.onDisk`）时，先建好目录，这一次连会话头一起写，并用 `O_TRUNC` 覆盖上一次失败留下的半截会话头。所以打开一个新会话不会马上建文件，一句话没说就退出，磁盘上什么都不留；第一条消息存进来时，会话头和它一起出现。只有写完 `headerBytes` 个字节才把 `onDisk` 设成 true。文件结尾是半条记录（`tornTail`）时，先补一个换行。试验 2 里新记录能另起一行，靠的就是最后这个分支。
 
 然后把这条记录编码成一行，加到 `buf` 后面，打开文件，一次写出去：
 
@@ -382,7 +384,7 @@ func (m *SessionManager) AppendMessage(message agent.AgentMessage) (SessionEntry
 	n, err := f.Write(buf.Bytes())
 ```
 
-`m.openFile` 平时就是 `os.OpenFile`。它的第二个参数是几个标志按位或起来的：`O_WRONLY` 只写，`O_CREATE` 文件不存在就建，`O_APPEND` 每次写都写到文件末尾。有了 `O_APPEND`，写的位置由系统在每次写之前定到当时的末尾，代码里不用自己找位置，也不会盖住已经写好的行。最后的 `0o644` 是新建文件时的权限，`0o` 开头是八进制数。
+`m.openFile` 平时就是 `os.OpenFile`。它的第二个参数是几个标志按位或起来的：`O_WRONLY` 只写，`O_CREATE` 文件不存在就建，`O_TRUNC` 把不完整的初始文件清空，`O_APPEND` 每次写都写到文件末尾。第一条用 `O_TRUNC` 写完整的会话头，之后用 `O_APPEND`；追加时写的位置由系统在每次写之前定到当时的末尾，代码里不用自己找位置，也不会盖住已经写好的行。最后的 `0o644` 是新建文件时的权限，`0o` 开头是八进制数。
 
 `n` 是实际写进去的字节数。写失败时，这一行可能已经写进去一部分，这种情况旁白 1 再说。
 
@@ -520,7 +522,7 @@ message_end 时文件有 5 行
 
 后面和 demo 一样。第一个 `message_end` 是用户的问题，这时文件已经有 2 行，会话头和这个问题；之后每个 `message_end` 多一行。行就是这样一条一条多出来的。改回去。
 
-存盘失败怎么办？`save` 记下第一个错误，调用 `Abort` 中断这次运行，这次运行后面的消息一条也不再存。接着往下跑的话，用户看到的回答都没存下来，而且它们在树里会挂到丢掉的那条记录的父亲下面，成了一段从没发生过的对话。运行结束后，`Prompt` 返回这个错误，文字以 `save session: ` 开头，`Agent` 的对话也重置回 `BuildContext()`，让内存和文件重新一致。
+存盘失败怎么办？`save` 记下第一个错误，调用 `Abort` 中断这次运行，这次运行后面的消息一条也不再存。接着往下跑的话，用户看到的回答都没存下来，而且它们在树里会挂到丢掉的那条记录的父亲下面，成了一段从没发生过的对话。运行结束后，`Prompt` 返回这个错误，文字以 `save session: ` 开头。如果丢的是工具结果，叶子先退到带工具调用的助手消息之前，免得下一次请求带着没有结果的调用；然后 `Agent` 的对话重置回当前叶子的 `BuildContext()`，让内存和文件里的当前路径重新一致。
 
 现在说 `SessionManager` 那把锁。`save` 是监听器，第 5 章说过，监听器跑在调用 `Prompt` 的那个 goroutine 上。第 7 章的交互模式在另一个 goroutine 上跑 `Prompt`，`RunInteractive` 的主循环则在自己的 goroutine 上调 `RenderTree` 和 `Branch`。两个 goroutine 碰同一棵树，所以 `SessionManager` 的每个方法都先上锁。`/tree` 和 `/branch` 只在空闲时能用（第 8 步），可锁不靠这个约定，谁什么时候调都不会出数据竞争。
 
@@ -631,19 +633,21 @@ ok  	afz/tools	6.514s
 第 3 步说，写失败时树不变。那失败的这条记录的编号，下次还能不能给别的记录？`writeLocked` 写完以后有这么几行：
 
 ```go
-	if n > 0 {
+	if n > 0 && n >= headerBytes {
 		m.onDisk = true
 		m.tornTail = buf.Bytes()[n-1] != '\n'
 		// The whole line may be in the file even when the write reports failure
 		// (a failed Close, a short write that missed only the newline). Handing
 		// out its id again would put the id in the file twice, and a file with a
 		// duplicate id does not load.
-		id, _ := strconv.Atoi(entry.ID)
-		m.lastID = max(m.lastID, id)
+		if n > headerBytes {
+			id, _ := strconv.Atoi(entry.ID)
+			m.lastID = max(m.lastID, id)
+		}
 	}
 ```
 
-只要有字节进了文件（`n > 0`），这一行就可能整行都在，比如写全了但关文件时报错，或者只差最后一个换行。注释说了后果：再把这个编号发给下一条记录，文件里就有两个同样的编号，第 4 步的 `decodeEntry` 会拒绝加载这个文件。所以编号作废，`lastID` 跳过它。同时记下文件结尾是不是半行，下次写之前补换行。
+先要完整的会话头进了文件（`n >= headerBytes`），才有一个能继续追加的文件；只写了半截会话头时什么状态也不改，下次从头重写。越过会话头以后，这条记录就可能整行都在，比如写全了但关文件时报错，或者只差最后一个换行。注释说了后果：再把这个编号发给下一条记录，文件里就有两个同样的编号，第 4 步的 `decodeEntry` 会拒绝加载这个文件。所以只要记录有字节写进去（`n > headerBytes`），编号就作废，`lastID` 跳过它。同时记下文件结尾是不是半行，下次写之前补换行。
 
 试验 2 里编号 4 却又用了一次，两件事不矛盾。那次的半行是进程上一次运行留下的，这次打开时读不出来，程序没有办法知道 4 用过；而同一次运行里自己写坏的行，程序知道。
 

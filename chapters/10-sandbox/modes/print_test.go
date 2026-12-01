@@ -24,7 +24,7 @@ func localEnv(t *testing.T, dir string) *env.Local {
 	return local
 }
 
-func newSession(t *testing.T, faux *ai.Faux) *harness.AgentSession {
+func newSession(t *testing.T, faux *ai.Faux, extensions ...harness.Extension) *harness.AgentSession {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "hello.sh"), []byte("echo hello\n"), 0o644); err != nil {
@@ -38,6 +38,7 @@ func newSession(t *testing.T, faux *ai.Faux) *harness.AgentSession {
 		ContextCeiling: dir,
 		Session:        harness.InMemorySession(),
 		Env:            local,
+		Extensions:     extensions,
 	})
 	if err != nil {
 		t.Fatalf("CreateAgentSession returned %v", err)
@@ -87,5 +88,26 @@ func TestRunPrintReportsTruncation(t *testing.T) {
 	}
 	if out.String() != "半句\n" {
 		t.Errorf("out is %q, want %q", out.String(), "半句\n")
+	}
+}
+
+func TestRunPrintDoesNotReuseAnAnswerFromBeforeACommand(t *testing.T) {
+	noop := func(api *harness.ExtensionAPI) {
+		api.RegisterCommand(harness.Command{
+			Name: "noop",
+			Run:  func(context.Context, string, harness.ExtensionContext) error { return nil },
+		})
+	}
+	s := newSession(t, ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "旧回答"})), noop)
+	if err := s.Prompt(context.Background(), "第一问"); err != nil {
+		t.Fatalf("Prompt returned %v", err)
+	}
+	var out strings.Builder
+	err := modes.RunPrint(context.Background(), s, "/noop", &out)
+	if err == nil || err.Error() != "the run ended without an assistant message" {
+		t.Errorf("RunPrint returned %v, want no assistant message error", err)
+	}
+	if out.Len() != 0 {
+		t.Errorf("out is %q, want empty", out.String())
 	}
 }
