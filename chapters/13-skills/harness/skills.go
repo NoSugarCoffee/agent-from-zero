@@ -108,6 +108,28 @@ func isWithin(root, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// errOutsideWorkingDir is the error of readWithin for a file whose real location is outside the working directory.
+var errOutsideWorkingDir = errors.New("the file resolves outside the working directory")
+
+// readWithin reads rel, a slash-separated path below cwd, from its real location. What it reads
+// goes into the prompt, so it applies read's rule: a file that symlinks take outside the working
+// directory is refused with errOutsideWorkingDir. It checks at every read, not only at load time,
+// because a link can be swapped in afterwards.
+func readWithin(cwd, rel string) ([]byte, error) {
+	root, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the working directory: %w", err)
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Join(cwd, filepath.FromSlash(rel)))
+	if err != nil {
+		return nil, err
+	}
+	if !isWithin(root, resolved) {
+		return nil, fmt.Errorf("%s: %w", rel, errOutsideWorkingDir)
+	}
+	return os.ReadFile(resolved)
+}
+
 // parseSkill turns a SKILL.md into a Skill; ok is false when the skill must be skipped.
 func parseSkill(text, dirName, location, dir string) (skill Skill, warnings []string, ok bool) {
 	fields, _, err := ParseFrontmatter(text)

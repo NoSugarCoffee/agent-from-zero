@@ -1,6 +1,7 @@
 package harness_test
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -82,6 +83,43 @@ func TestLoadPromptTemplatesSkipsBuiltinNames(t *testing.T) {
 	}
 	if want := (harness.SkillDiagnostic{Path: ".afz/prompts/branch.md", Message: "/branch is a built-in command; skipped"}); diagnostics[0] != want {
 		t.Errorf("first diagnostic is %#v, want %#v", diagnostics[0], want)
+	}
+}
+
+// A template is sent to the model, so one that resolves outside the working directory must not
+// carry a file from there into the prompt.
+func TestLoadPromptTemplatesSymlinks(t *testing.T) {
+	cwd := tempDir(t)
+	outside := tempDir(t)
+	writeFile(t, filepath.Join(outside, "secret.md"), "outside")
+	writeFile(t, filepath.Join(cwd, "docs", "inside.md"), "inside")
+	writeTemplate(t, cwd, "plain.md", "plain")
+	links := map[string]string{
+		filepath.Join(cwd, ".afz", "prompts", "inside.md"): filepath.Join(cwd, "docs", "inside.md"),
+		filepath.Join(cwd, ".afz", "prompts", "secret.md"): filepath.Join(outside, "secret.md"),
+	}
+	for link, target := range links {
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("cannot create symlinks here: %v", err)
+		}
+	}
+
+	templates, diagnostics, err := harness.LoadPromptTemplates(cwd)
+	if err != nil {
+		t.Fatalf("LoadPromptTemplates returned %v", err)
+	}
+	want := []harness.PromptTemplate{
+		{Name: "inside", Description: "inside", Body: "inside"},
+		{Name: "plain", Description: "plain", Body: "plain"},
+	}
+	if !reflect.DeepEqual(templates, want) {
+		t.Errorf("templates are %#v, want %#v", templates, want)
+	}
+	wantDiagnostics := []harness.SkillDiagnostic{
+		{Path: ".afz/prompts/secret.md", Message: "the file resolves outside the working directory; skipped"},
+	}
+	if !reflect.DeepEqual(diagnostics, wantDiagnostics) {
+		t.Errorf("diagnostics are %#v, want %#v", diagnostics, wantDiagnostics)
 	}
 }
 

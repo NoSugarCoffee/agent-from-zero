@@ -1142,6 +1142,30 @@ func TestAgentSessionSkillFileGoneIsAnError(t *testing.T) {
 	}
 }
 
+// LoadSkills checked the file once; a link swapped in afterwards must not carry a file from
+// outside the working directory into the prompt.
+func TestAgentSessionSkillLinkedOutsideAfterLoadingIsAnError(t *testing.T) {
+	dir := skillDir(t)
+	faux := ai.NewFaux()
+	s := skillSession(t, dir, faux.Stream, harness.InMemorySession())
+	outside := filepath.Join(t.TempDir(), "SKILL.md")
+	writeFile(t, outside, "---\ndescription: d\n---\nsecret")
+	skillFile := filepath.Join(dir, ".afz", "skills", "release-notes", "SKILL.md")
+	if err := os.Remove(skillFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, skillFile); err != nil {
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+	err := s.Prompt(context.Background(), "/skill:release-notes")
+	if err == nil || !strings.Contains(err.Error(), "outside the working directory") {
+		t.Errorf("Prompt returned %v, want an error saying the file is outside the working directory", err)
+	}
+	if len(faux.Calls()) != 0 {
+		t.Errorf("model was called %d times, want 0", len(faux.Calls()))
+	}
+}
+
 // Review Focus 5: the location the system prompt gives must open with the read tool of a confined env.Local.
 func TestAgentSessionModelLoadsASkillWithRead(t *testing.T) {
 	dir := skillDir(t)

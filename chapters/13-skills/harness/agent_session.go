@@ -287,7 +287,7 @@ func (s *AgentSession) Expand(text string) (string, error) {
 // expandSkill reads the skill file now, not at load time, so an edit to it takes effect without a
 // restart, the same as when the model reads it with the read tool.
 func (s *AgentSession) expandSkill(skill Skill, args string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(s.cwd, filepath.FromSlash(skill.Location)))
+	data, err := readWithin(s.cwd, skill.Location)
 	if err != nil {
 		return "", fmt.Errorf("harness: /skill:%s: %w", skill.Name, err)
 	}

@@ -50,7 +50,11 @@ func LoadPromptTemplates(cwd string) ([]PromptTemplate, []SkillDiagnostic, error
 			diagnostics = append(diagnostics, SkillDiagnostic{Path: location, Message: fmt.Sprintf("/%s is a built-in command; skipped", name)})
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(cwd, filepath.FromSlash(location)))
+		data, err := readWithin(cwd, location)
+		if errors.Is(err, errOutsideWorkingDir) {
+			diagnostics = append(diagnostics, SkillDiagnostic{Path: location, Message: errOutsideWorkingDir.Error() + "; skipped"})
+			continue
+		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("harness: load prompt template: %w", err)
 		}

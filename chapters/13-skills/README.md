@@ -487,7 +487,7 @@ type PromptTemplate struct {
 }
 ```
 
-`LoadPromptTemplates(cwd)` 读 `.afz/prompts/` 下直接的 `.md` 文件，不进子目录。文件名去掉 `.md` 就是名字。文件头用第 1 步的 `ParseFrontmatter` 解析，模板只看 `description`；没写的话，取正文第一个非空行，最多 60 个字符（rune，Go 里的一个 Unicode 字符）。文件头解析失败的跳过，留一条诊断。试验 3 的 `compact.md` 是在读文件之前就被拦下的：
+`LoadPromptTemplates(cwd)` 读 `.afz/prompts/` 下直接的 `.md` 文件，不进子目录。文件名去掉 `.md` 就是名字。文件用第 5 步要讲的 `readWithin` 读：模板的正文会原样发给模型，所以解析完符号链接落在工作目录外面的，和技能一样跳过，留一条诊断。文件头用第 1 步的 `ParseFrontmatter` 解析，模板只看 `description`；没写的话，取正文第一个非空行，最多 60 个字符（rune，Go 里的一个 Unicode 字符）。文件头解析失败的跳过，留一条诊断。试验 3 的 `compact.md` 是在读文件之前就被拦下的：
 
 ```go
 		if slices.Contains(BuiltinCommands, name) {
@@ -600,13 +600,13 @@ go test ./harness -run 'TestExpandTemplate$' -v
 `expandSkill` 在这时才读技能文件：
 
 ```go
-	data, err := os.ReadFile(filepath.Join(s.cwd, filepath.FromSlash(skill.Location)))
+	data, err := readWithin(s.cwd, skill.Location)
 	if err != nil {
 		return "", fmt.Errorf("harness: /skill:%s: %w", skill.Name, err)
 	}
 ```
 
-不在加载时把正文存起来，注释说了理由：你在会话中途改了 `SKILL.md`，下次 `/skill:` 用的就是新内容，和模型用 `read` 读到的一样。文件在加载之后被删了，这里返回一个错误，什么也不发。Go 的 `error` 留给 harness 自己做不下去的情况：你要它展开技能，它展开不了，就不该悄悄把 `/skill:release-notes` 这串字发给模型。`TestAgentSessionSkillFileGoneIsAnError` 检查了这件事，模型一次也没被调用。
+不在加载时把正文存起来，注释说了理由：你在会话中途改了 `SKILL.md`，下次 `/skill:` 用的就是新内容，和模型用 `read` 读到的一样。`readWithin` 在 `harness/skills.go` 里，它把第 2 步那道检查再做一遍：解析完符号链接，落在工作目录外面就不读，返回一个错误。加载时查过了，为什么还要查？加载之后，有人可以把 `SKILL.md` 换成一个指向外面的链接，不再查一遍，外面的文件就进了发给模型的消息，`TestAgentSessionSkillLinkedOutsideAfterLoadingIsAnError` 测的就是这种情况。文件在加载之后被删了，这里同样返回一个错误，什么也不发。Go 的 `error` 留给 harness 自己做不下去的情况：你要它展开技能，它展开不了，就不该悄悄把 `/skill:release-notes` 这串字发给模型。`TestAgentSessionSkillFileGoneIsAnError` 检查了这件事，模型一次也没被调用。
 
 读到之后，去掉文件头，拼成第三段看到的块：
 
@@ -769,9 +769,15 @@ ok  	afz/tools	7.116s
 
 ### 旁白 1：`/skill:` 不经过执行环境
 
-第 5 步的 `expandSkill` 用 `os.ReadFile` 直接读宿主机上的文件，没有经过第 10 章的执行环境。它是 harness 自己在读，不是模型的工具调用，用不着环境来限制。容器版里也没问题：宿主机的工作目录就挂在容器的 `/workspace`，两边是同一个文件。
+第 5 步的 `expandSkill` 直接读宿主机上的文件，没有经过第 10 章的执行环境。它是 harness 自己在读，不是模型的工具调用。容器版里也没问题：宿主机的工作目录就挂在容器的 `/workspace`，两边是同一个文件。
 
-可这也意味着，`/skill:` 读得到的，`read` 不一定读得到。试验 2 的后半段里，检查删掉以后，第三段的 `/skill:release-notes` 照样展开成了完整的块，因为 `os.ReadFile` 会跟着链接走到外面；而同一个技能，模型用 `read` 就是打不开。`LoadSkills` 的那道检查让两条路看到同一批技能。
+不经过执行环境，`read` 的那条规矩就得自己守，`readWithin` 守的就是它。试验 2 的后半段里，`LoadSkills` 的检查删掉以后，`release-notes` 列进了系统提示词，第三段的 `/skill:release-notes` 却展开不了，demo 停在一行错误上：
+
+```
+harness: /skill:release-notes: .afz/skills/release-notes/SKILL.md: the file resolves outside the working directory
+```
+
+模型用 `read` 打不开的，`/skill:` 也不读。`LoadSkills` 的那道检查让两条路看到同一批技能，`readWithin` 保证展开的那一刻仍然如此。
 
 ### 旁白 2：改了技能要不要重启
 
