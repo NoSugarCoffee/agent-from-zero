@@ -317,12 +317,12 @@ func TestMapCoversEveryWrittenChapter(t *testing.T) {
 	if err := siteMap.Check(chapters); err != nil {
 		t.Fatalf("real map data must pass: %v", err)
 	}
-	withNew := append(append([]Chapter{}, chapters...), Chapter{Dir: "06-x", Label: "第 6 章", Title: "x"})
+	withNew := append(append([]Chapter{}, chapters...), Chapter{Dir: "11-x", Label: "第 11 章", Title: "x"})
 	err := siteMap.Check(withNew)
 	if err == nil {
 		t.Fatal("a written chapter that no map entry points at must be an error")
 	}
-	for _, want := range []string{"06-x", "site/map.json"} {
+	for _, want := range []string{"11-x", "site/map.json"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}
@@ -335,27 +335,27 @@ func TestMapCoversEveryWrittenChapter(t *testing.T) {
 	}
 }
 
-func TestChapterSixTurnsOnlyItsBlocksWritten(t *testing.T) {
+func TestNextChapterTurnsOnlyItsBlocksWritten(t *testing.T) {
 	siteMap, chapters := loadRealMap(t)
-	const dir = "06-harness"
-	sixth := siteMap
-	sixth.Entries = maps.Clone(siteMap.Entries)
-	for key, entry := range sixth.Entries {
-		if strings.HasPrefix(entry.Where, "第 6 章 ") {
+	const dir = "11-compaction"
+	next := siteMap
+	next.Entries = maps.Clone(siteMap.Entries)
+	for key, entry := range next.Entries {
+		if strings.HasPrefix(entry.Where, "第 11 章 ") {
 			entry.Chapters = []string{dir}
-			sixth.Entries[key] = entry
+			next.Entries[key] = entry
 		}
 	}
-	withSixth := append(append([]Chapter{}, chapters...), Chapter{Dir: dir, Label: "第 6 章", Title: "最小 harness"})
-	if err := sixth.Check(withSixth); err != nil {
-		t.Fatalf("map data with chapter 6 listed must pass: %v", err)
+	withNext := append(append([]Chapter{}, chapters...), Chapter{Dir: dir, Label: "第 11 章", Title: "上下文压缩"})
+	if err := next.Check(withNext); err != nil {
+		t.Fatalf("map data with chapter 11 listed must pass: %v", err)
 	}
 	before := siteMap.Written(chapters)
-	after := sixth.Written(withSixth)
+	after := next.Written(withNext)
 	for _, layer := range siteMap.Layers {
 		for _, block := range layer.Blocks {
 			turned := after[block.Key] && !before[block.Key]
-			if want := block.Mark == "6"; turned != want {
+			if want := block.Mark == "11"; turned != want {
 				t.Errorf("block %q (mark %q, key %q): turned written=%v, want %v", block.Name, block.Mark, block.Key, turned, want)
 			}
 		}
@@ -387,7 +387,7 @@ func TestMapEntriesPointAtKnownChapters(t *testing.T) {
 		}
 	}
 	written := siteMap.Written(chapters)
-	if !written["loop"] || written["ctx"] || written["end"] {
+	if !written["loop"] || !written["sandbox"] || written["compact"] || written["end"] {
 		t.Errorf("unexpected written keys: %v", written)
 	}
 }
@@ -420,7 +420,7 @@ func between(t *testing.T, page, start, end string) string {
 	return part
 }
 
-var linkedPlanned = regexp.MustCompile(`<a[^>]*>[^<]*第 6 章`)
+var linkedPlanned = regexp.MustCompile(`<a[^>]*>[^<]*第 11 章`)
 var sectionLink = regexp.MustCompile(`href="#(s-\d+)"`)
 
 func TestChapterPageHasNavigation(t *testing.T) {
@@ -435,13 +435,13 @@ func TestChapterPageHasNavigation(t *testing.T) {
 	}
 
 	sidebar := between(t, page, `<nav class="chapters-nav"`, `</nav>`)
-	for _, dir := range []string{"00-map", "01-messages", "02-real-model", "03-tools", "04-agent-loop", "05-agent"} {
+	for _, dir := range []string{"00-map", "01-messages", "02-real-model", "03-tools", "04-agent-loop", "05-agent", "06-harness", "07-modes", "08-sessions", "09-extensions", "10-sandbox"} {
 		if !strings.Contains(sidebar, `href="../`+dir+`/"`) {
 			t.Errorf("sidebar has no link to %s", dir)
 		}
 	}
-	if !strings.Contains(sidebar, "第 6 章") || linkedPlanned.MatchString(sidebar) {
-		t.Errorf("sidebar must list 第 6 章 as plain text:\n%s", sidebar)
+	if !strings.Contains(sidebar, "第 11 章") || linkedPlanned.MatchString(sidebar) {
+		t.Errorf("sidebar must list 第 11 章 as plain text:\n%s", sidebar)
 	}
 
 	footer := between(t, page, `<footer`, `</footer>`)
@@ -546,13 +546,13 @@ func TestHomeShowsTheWholeMapWithoutScript(t *testing.T) {
 			t.Errorf("card %q does not carry entry text: got %+v", key, card)
 		}
 	}
-	if want := []string{"messages", "real", "tools", "loop", "agent"}; !slices.Equal(data.Tour, want) {
+	if want := []string{"messages", "real", "tools", "loop", "agent", "ctx", "print", "ui", "session", "ext", "sandbox"}; !slices.Equal(data.Tour, want) {
 		t.Errorf("tour = %v, want the written entries in chapter order %v", data.Tour, want)
 	}
 	if got := data.Cards["messages"]; got.Href != "01-messages/" || got.Picture != "01-messages/illustration/01-one-at-a-time.png" {
 		t.Errorf("written card links and pictures its chapter: got %+v", got)
 	}
-	if got := data.Cards["ctx"]; got.Href != "" || got.Picture != "" {
+	if got := data.Cards["compact"]; got.Href != "" || got.Picture != "" {
 		t.Errorf("unwritten card must have no link or picture: got %+v", got)
 	}
 

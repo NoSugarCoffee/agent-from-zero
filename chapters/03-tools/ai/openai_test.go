@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -244,6 +245,169 @@ data: [DONE]
 	}
 	if got := len(finalMessage(t, events).ToolCalls()); got != 2 {
 		t.Errorf("final message has %d tool calls, want 2", got)
+	}
+}
+
+// eventLines prints each event the way the demo does, without the Partial.
+func eventLines(events []AssistantEvent) []string {
+	var lines []string
+	for _, e := range events {
+		switch e := e.(type) {
+		case EventStart:
+			lines = append(lines, "start")
+		case EventTextDelta:
+			lines = append(lines, fmt.Sprintf("text_delta %d %q", e.ContentIndex, e.Delta))
+		case EventToolCallStart:
+			lines = append(lines, fmt.Sprintf("toolcall_start %d", e.ContentIndex))
+		case EventToolCallDelta:
+			lines = append(lines, fmt.Sprintf("toolcall_delta %d %q", e.ContentIndex, e.Delta))
+		case EventToolCallEnd:
+			lines = append(lines, fmt.Sprintf("toolcall_end %d %s %s %s", e.ContentIndex, e.ToolCall.ID, e.ToolCall.Name, e.ToolCall.Arguments))
+		case EventDone:
+			lines = append(lines, fmt.Sprintf("done %s", e.Message.StopReason))
+		case EventError:
+			lines = append(lines, fmt.Sprintf("error %s", e.Message.ErrorMessage))
+		}
+	}
+	return lines
+}
+
+func TestOpenAIInterleavedToolCalls(t *testing.T) {
+	body := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c0","function":{"name":"read","arguments":"{\"path\":"}},{"index":1,"id":"c1","function":{"name":"ls","arguments":"{\"dir\":"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"a.go\"}"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"arguments":"\".\"}"}}]}}]}
+
+data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`
+	got := eventLines(drain(t, NewOpenAI(sseServer(t, body)), context.Background(), userRequest()))
+	want := []string{
+		"start",
+		"toolcall_start 0",
+		`toolcall_delta 0 "{\"path\":"`,
+		"toolcall_start 1",
+		`toolcall_delta 1 "{\"dir\":"`,
+		`toolcall_delta 0 "\"a.go\"}"`,
+		`toolcall_delta 1 "\".\"}"`,
+		`toolcall_end 0 c0 read {"path":"a.go"}`,
+		`toolcall_end 1 c1 ls {"dir":"."}`,
+		"done toolUse",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("events:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestOpenAILateToolCallIDAndName(t *testing.T) {
+	body := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c0","function":{"name":"read","arguments":"}"}}]}}]}
+
+data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`
+	calls := finalMessage(t, drain(t, NewOpenAI(sseServer(t, body)), context.Background(), userRequest())).ToolCalls()
+	if len(calls) != 1 || calls[0].ID != "c0" || calls[0].Name != "read" || string(calls[0].Arguments) != "{}" {
+		t.Errorf("tool calls = %+v, want one c0 read {}", calls)
+	}
+}
+
+func TestOpenAITextBetweenToolCallDeltas(t *testing.T) {
+	body := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c0","function":{"name":"read","arguments":"{\"a\":"}}]}}]}
+
+data: {"choices":[{"delta":{"content":"hi"}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1}"}}]}}]}
+
+data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`
+	got := eventLines(drain(t, NewOpenAI(sseServer(t, body)), context.Background(), userRequest()))
+	want := []string{
+		"start",
+		"toolcall_start 0",
+		`toolcall_delta 0 "{\"a\":"`,
+		`text_delta 1 "hi"`,
+		`toolcall_delta 0 "1}"`,
+		`toolcall_end 0 c0 read {"a":1}`,
+		"done toolUse",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("events:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestOpenAIErrorWithToolCallsOpen(t *testing.T) {
+	open := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c0","function":{"name":"read","arguments":"{\"a\":"}},{"index":1,"id":"c1","function":{"name":"ls","arguments":"{\"b\":"}}]}}]}
+
+`
+	tests := []struct {
+		name, body, messagePrefix string
+	}{
+		{"stream cut", open, errStreamCut},
+		{"malformed chunk", open + "data: {oops\n\n", `openai: malformed stream chunk "{oops"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			events := drain(t, NewOpenAI(sseServer(t, tt.body)), context.Background(), userRequest())
+			for _, e := range events {
+				if _, ok := e.(EventToolCallEnd); ok {
+					t.Errorf("got %+v, want no EventToolCallEnd", e)
+				}
+			}
+			last, ok := events[len(events)-1].(EventError)
+			if !ok {
+				t.Fatalf("last event is %T, want EventError", events[len(events)-1])
+			}
+			if !strings.HasPrefix(last.Message.ErrorMessage, tt.messagePrefix) || last.Message.StopReason != StopReasonError {
+				t.Errorf("message = %+v", last.Message)
+			}
+			calls := last.Message.ToolCalls()
+			if len(calls) != 2 || string(calls[0].Arguments) != `{"a":` || string(calls[1].Arguments) != `{"b":` {
+				t.Errorf("tool calls = %+v, want c0 {\"a\": and c1 {\"b\":", calls)
+			}
+		})
+	}
+}
+
+func TestOpenAIReplayEvents(t *testing.T) {
+	tests := []struct {
+		name    string
+		fixture []byte
+		want    []string
+	}{
+		{"text", replay.TextReply, []string{
+			"start",
+			`text_delta 0 "你好"`,
+			`text_delta 0 "，我是"`,
+			`text_delta 0 "一个编程助手。"`,
+			"done stop",
+		}},
+		{"tool call", replay.ToolCallReply, []string{
+			"start",
+			"toolcall_start 0",
+			`toolcall_delta 0 "{\"path\":"`,
+			`toolcall_delta 0 "\"package"`,
+			`toolcall_delta 0 ".json\"}"`,
+			`toolcall_end 0 call_abc read {"path":"package.json"}`,
+			"done toolUse",
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := eventLines(drain(t, NewOpenAI(replayConfig(t, tt.fixture)), context.Background(), userRequest()))
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("events:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tt.want, "\n"))
+			}
+		})
 	}
 }
 

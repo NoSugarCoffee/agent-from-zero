@@ -129,9 +129,9 @@ toolcall_start  index=1
 toolcall_delta  index=1 delta="{\"path\":"
 toolcall_delta  index=1 delta="\"package"
 toolcall_delta  index=1 delta=".json\"}"
-toolcall_end    index=1 id=call_abc name=read arguments={"path":"package.json"}
 toolcall_start  index=2
 toolcall_delta  index=2 delta="{\"path\":\"go.mod\"}"
+toolcall_end    index=1 id=call_abc name=read arguments={"path":"package.json"}
 toolcall_end    index=2 id=call_def name=read arguments={"path":"go.mod"}
 done
 结束原因：toolUse
@@ -142,7 +142,7 @@ done
 
 ![左边是文件里每个分片带的 "index"，右边是屏幕上的行，call_abc 那一组文件里是 "index":0、屏幕上是 index=1，铁头指着这一组](diagram/wire-index.svg)
 
-还有一处：`call_abc` 的 `toolcall_end` 排在 `call_def` 开始的前面。一个 `"index":1` 的分片到了，程序就认定第 0 个调用的参数已经到齐，把它收尾。这是这一章代码的一个假设，旁白 1 会看它在什么情况下不成立。
+还有一处：两个 `toolcall_end` 都排在最后，`call_def` 已经开始了，`call_abc` 才收尾。一个 `"index":1` 的分片到了，并不说明第 0 个调用的参数已经到齐，后面还可能有 `"index":0` 的分片。程序要等 `"finish_reason":"tool_calls"` 那一行，模型说完了，才知道每个调用都收齐了，这时按块的顺序一个一个收尾。旁白 1 会看分片真的交错着来是什么样。
 
 改回去：`git checkout replay/toolcall.sse`。
 
@@ -498,13 +498,12 @@ type openAIStream struct {
 	content    []AssistantContent
 	usage      Usage
 	started    bool
-	openCall   int // content index of the tool call still receiving arguments, or -1
-	openIndex  int // the wire "index" of that call
+	calls      map[int]int // wire "index" -> content index, for every tool call not ended yet
 	finishWire string
 }
 ```
 
-`content` 是到这一刻为止拼好的回答。`openCall` 和 `openIndex` 是试验 1 里那两种 index：正在收参数的那个工具调用，在回答里是第几块，在接口那边是第几个调用。`finishWire` 记下接口发来的 `finish_reason` 原文。
+`content` 是到这一刻为止拼好的回答。`calls` 是一张表，把试验 1 里那两种 index 对上：键是接口那边的第几个调用，值是它在回答里是第几块。还没收尾的工具调用都在表里，一个分片带着 `"index":0` 来，查表就知道这一截该接到哪一块上。`finishWire` 记下接口发来的 `finish_reason` 原文。
 
 每个分片交给 `apply`。它先发 `start`（只发一次），记下用量，然后看 `delta` 里有什么：
 
@@ -526,32 +525,44 @@ type openAIStream struct {
 `applyToolCall` 的上半，决定这一截是不是一个新调用：
 
 ```go
-	if s.openCall < 0 || wireIndex != s.openIndex {
-		if !s.endToolCall(yield) {
-			return false
-		}
+	index, ok := s.calls[wireIndex]
+	if !ok {
 		s.content = append(s.content, ToolCall{ID: id, Name: name})
-		s.openCall, s.openIndex = len(s.content)-1, wireIndex
-		if !yield(EventToolCallStart{ContentIndex: s.openCall, Partial: s.snapshot()}) {
+		index = len(s.content) - 1
+		s.calls[wireIndex] = index
+		if !yield(EventToolCallStart{ContentIndex: index, Partial: s.snapshot()}) {
 			return false
 		}
 	}
 ```
 
-手上没有正在收的调用，或者来的 `index` 和正在收的不一样，就是一个新调用。先把旧的收尾（`endToolCall`），再在回答末尾加一块 `ToolCall`，记下两个 index，发 `toolcall_start`。试验 1 里 `"index":1` 一到，`call_abc` 先收尾、`call_def` 再开始，就是这几行干的。编号和工具名只在新调用的第一个分片里有，所以只在这里填。
+表里查不到这个 `index`，就是一个新调用：在回答末尾加一块 `ToolCall`，把两个 index 记进表里，发 `toolcall_start`。查得到，就是接着一个已经开始的调用，什么都不用新建。试验 1 里 `"index":1` 一到，表里多了一项，`call_abc` 那一项还留着。
 
-下半，把这一截参数接上：
+下半，把这一截接上：
 
 ```go
-	call := s.content[s.openCall].(ToolCall)
+	call := s.content[index].(ToolCall)
+	// Usually only the first item carries the id and the name, but some endpoints send them later.
+	call.ID, call.Name = cmp.Or(call.ID, id), cmp.Or(call.Name, name)
 	call.Arguments = append(call.Arguments, arguments...)
-	s.content[s.openCall] = call
-	return yield(EventToolCallDelta{ContentIndex: s.openCall, Delta: arguments, Partial: s.snapshot()})
+	s.content[index] = call
+	if arguments == "" {
+		return true
+	}
+	return yield(EventToolCallDelta{ContentIndex: index, Delta: arguments, Partial: s.snapshot()})
 ```
 
-第 1 章说过，参数在路上的时候解析不了，所以这里只管往后接字节，不解析。顺序还是第 1 章那条规矩：先改 `content`，紧接着发宣布这次改动的事件，`Partial` 里永远不会有读的一方没见过的东西。
+编号和工具名一般只在一个调用的第一个分片里有，注释说的是例外：有的接口晚一点才发。`cmp.Or` 返回两个参数里第一个不是空字符串的那个，所以已经有的编号不会被后来的空字符串盖掉，还空着的会被晚到的填上。第 1 章说过，参数在路上的时候解析不了，所以这里只管往后接字节，不解析。顺序还是第 1 章那条规矩：先改 `content`，紧接着发宣布这次改动的事件。只有一个例外：晚到的编号或工具名要是跟着空参数来，这一截没有事件可发，读的一方要到下一个事件的 `Partial` 里才看到它，最晚在 `toolcall_end` 里。
 
-`endToolCall` 给调用收尾：发 `toolcall_end`，带上拼好的完整参数。它在三个地方被叫到：新调用开始时，一段文字插进来时（`applyText` 开头），还有 `finish_reason` 到的时候。收尾时参数要是一个字都没有，就填成 `{}`，因为不带参数的工具调用，参数也该是一个空的 JSON 对象。
+`endToolCalls` 给还开着的调用收尾：
+
+```go
+	open := slices.Sorted(maps.Values(s.calls))
+	clear(s.calls)
+	for _, index := range open {
+```
+
+Go 的 map 遍历起来顺序不定，所以先把表里的块号取出来排好序，再按回答里的顺序，每个调用发一个 `toolcall_end`，带上拼好的完整参数，最后表清空。它只在 `finish_reason` 到的时候被叫到：在那之前，任何一个调用都可能还有分片要来。收尾时参数要是一个字都没有，就填成 `{}`，因为不带参数的工具调用，参数也该是一个空的 JSON 对象。
 
 ### 第 5 步：流怎么结束（`ai/openai.go`）
 
@@ -662,7 +673,7 @@ ok  	afz/ai	1.564s
 ok  	afz/replay	1.915s
 ```
 
-耗时每次不一样。`ai/openai_test.go` 把试验里做过的不少事固定成了测试：两个工具调用、参数为空、`length`、`content_filter`、HTTP 429、流在两行之间断、流在一行中间断、空的 `data:` 行、解析不了的分片、喊停、中途 `break`。
+耗时每次不一样。`ai/openai_test.go` 把试验里做过的不少事固定成了测试：两个工具调用、两个调用的分片交错着来、编号和工具名晚到、参数为空、`length`、`content_filter`、HTTP 429、流在两行之间断、流在一行中间断、空的 `data:` 行、解析不了的分片、喊停、中途 `break`。
 
 ## 旁白
 
@@ -670,28 +681,26 @@ ok  	afz/replay	1.915s
 
 ### 旁白 1：两个调用的分片交错着来
 
-第 4 步的代码假设一个调用的分片都到齐了，下一个才开始。要是两个调用的分片交错着来呢？我们在 `replay/toolcall.sse` 第 4 行（参数是 `{\"path\":` 那个分片下面的空行）之后，插进试验 1 里 `call_def` 的那两行。运行，第二段：
+试验 1 里两个调用的分片是一个接一个来的。要是交错着来呢？每一截都带着 `index`，接收的一方该靠它，而不是靠先后顺序，认出这一截属于哪个调用。我们在 `replay/toolcall.sse` 第 4 行（参数是 `{\"path\":` 那个分片下面的空行）之后，插进试验 1 里 `call_def` 的那两行。运行，第二段：
 
 ```
 start
 toolcall_start  index=0
 toolcall_delta  index=0 delta="{\"path\":"
-toolcall_end    index=0 id=call_abc name=read arguments={"path":
 toolcall_start  index=1
 toolcall_delta  index=1 delta="{\"path\":\"go.mod\"}"
+toolcall_delta  index=0 delta="\"package"
+toolcall_delta  index=0 delta=".json\"}"
+toolcall_end    index=0 id=call_abc name=read arguments={"path":"package.json"}
 toolcall_end    index=1 id=call_def name=read arguments={"path":"go.mod"}
-toolcall_start  index=2
-toolcall_delta  index=2 delta="\"package"
-toolcall_delta  index=2 delta=".json\"}"
-toolcall_end    index=2 id= name= arguments="package.json"}
 done
 结束原因：toolUse
 用量：输入 30，输出 14
 ```
 
-全乱了：`call_abc` 只拿到半截参数就收了尾，后两截变成了一个没有编号、没有名字的第三个调用。我们的回放文件是一个接一个来的，代码就选了最简单的写法：一次只开一个调用。真接口会不会交错着发，我们没有验证过。pi 的写法不一样，见「对照 pi」。改回去。
+`call_def` 插在 `call_abc` 的两截参数中间，两个调用照样各拼各的。后两截带着 `"index":0`，`calls` 表里查到第 0 块，就接在 `call_abc` 后面。要是换一种更省事的写法，手上一次只开一个调用，`index` 一变就把它收尾，这里就会拼出三个调用：`call_abc` 只有半截参数 `{"path":`，后两截成了一个没有编号、没有名字的第三个调用，第 4 章的循环会拿着它去执行工具。所以收尾要等 `finish_reason`。真接口会不会这样交错着发，我们没有验证过；代码只认 `index`，两种来法都拼得对。`ai/openai_test.go` 里的 `TestOpenAIInterleavedToolCalls` 把这种情况固定了下来。改回去。
 
-![五个分片按 0、0、1、0、0 的 index 到达，拼成三个调用，最后两个分片拼成了没有编号、没有名字的第三个调用，铁头指着它](diagram/interleaved.svg)
+![五个分片按 0、0、1、0、0 的 index 到达，第 4、5 个分片按 index 接回 call_abc，拼成两个完整的调用，铁头指着 call_abc](diagram/interleaved.svg)
 
 ### 旁白 2：为什么不用 bufio.Scanner
 
@@ -716,9 +725,9 @@ pi 的模型层 `packages/ai` 也接 OpenAI 的 Chat Completions，但它要接�
 | `openai-completions` | 消息列表里一条[角色为 `system` 的消息](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L1152)；pi 对 OpenAI 自家的推理模型改用 `developer` | 助手消息的 [`tool_calls`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L1274)，参数是一段 JSON 字符串；流里每个分片的 [`delta.tool_calls`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L569) 带 `index`，参数一截一截在 `function.arguments` 里 | 一条[角色为 `tool` 的消息](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L1340)，用 `tool_call_id` 对上调用 |
 | `anthropic-messages` | 请求顶层的 [`system` 字段](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/anthropic-messages.ts#L1393)，不在消息列表里 | 内容里的一块 [`tool_use`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/anthropic-messages.ts#L1631)，参数 `input` 是 JSON 对象；流里先来 [`content_block_start`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/anthropic-messages.ts#L892)，参数由 [`input_json_delta`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/anthropic-messages.ts#L929) 的 `partial_json` 一截一截送来，[`content_block_stop`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/anthropic-messages.ts#L945) 收尾，靠块的 `index` 对上 | `user` 消息里的 [`tool_result` 块](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/anthropic-messages.ts#L1490)，用 `tool_use_id` 对上；同一轮的几个结果[合进一条 `user` 消息](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/anthropic-messages.ts#L1674) |
 
-Anthropic 这边，一个工具调用什么时候开始、什么时候结束，接口自己会说；OpenAI 这边只有 `index`，结束要靠猜，这就是旁白 1 那个问题的来历。其余 8 种接口只列名字：`mistral-conversations`、`openai-responses`、`azure-openai-responses`、`openai-codex-responses`、`bedrock-converse-stream`、`google-generative-ai`、`google-vertex`、`pi-messages`。
+Anthropic 这边，一个工具调用什么时候开始、什么时候结束，接口自己会说；OpenAI 这边只有 `index`，一个调用的参数什么时候到齐，接口不说，只能等 `finish_reason`，这就是旁白 1 里收尾要等到最后的来历。其余 8 种接口只列名字：`mistral-conversations`、`openai-responses`、`azure-openai-responses`、`openai-codex-responses`、`bedrock-converse-stream`、`google-generative-ai`、`google-vertex`、`pi-messages`。
 
-**工具调用的增量，pi 不急着收尾。** pi 的 OpenAI 实现按 `index` 把工具调用记在[一张表里](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L405)，`index` 查不到时再按编号查。新来的一截参数接到表里对应的那个调用上，同时[边收边解析](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L585)，解析靠的是 [`ToolCallArgumentsStream`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/streaming-json.ts#L452)，所以半截参数里已经能读到的字段，界面就能先显示。所有的块等流读完了才[一起收尾](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L602)，发出各自的 `toolcall_end`。这样交错着来的分片也拼得对。源码没有写为什么选这种写法。我们一次只开一个调用，代码短，代价是旁白 1 的那种乱。
+**工具调用的增量，pi 不急着收尾。** pi 的 OpenAI 实现按 `index` 把工具调用记在[一张表里](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L405)，`index` 查不到时再按编号查。新来的一截参数接到表里对应的那个调用上，同时[边收边解析](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L585)，解析靠的是 [`ToolCallArgumentsStream`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/utils/streaming-json.ts#L452)，所以半截参数里已经能读到的字段，界面就能先显示。所有的块等流读完了才[一起收尾](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L602)，发出各自的 `toolcall_end`。这样交错着来的分片也拼得对。源码没有写为什么选这种写法。我们的 `calls` 和 pi 的 [`toolCallBlocksByIndex`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L331) 是同一个做法。我们这样做，为的是旁白 1 那件事：一截参数接到哪个调用上，只看它带的 `index`，不看它排在第几。我们没有按编号查的那一步，收尾也早一点，在 `finish_reason` 那一行，不等流读完。
 
 **结束原因和截断。** pi 的 [`mapStopReason`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L1505) 比我们的表多认几个值：`end` 也算 `stop`，`function_call` 也算 `toolUse`，`content_filter` 翻成带说明的 `error`，其余的值都翻成 `error`，说明里写着原值。流读完了没见过 `finish_reason`，它也当出错，说法是 [`Stream ended without finish_reason`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L622)，和试验 2 是同一个判断。喊停也一样走 `ctx` 这样的路：它把调用方的 `signal` [交给 HTTP 请求](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L292)，出错时[看 `signal` 有没有被喊停](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/openai-completions.ts#L633)，决定结束原因是 `aborted` 还是 `error`。
 

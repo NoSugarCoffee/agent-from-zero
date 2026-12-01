@@ -3,6 +3,7 @@ blocks of the answer. A line of text in front shifts every tool call down one bl
 
 Left: the part of each data: line in the edited replay/toolcall.sse that carries the delta. Right: the
 line it produces on screen. Each group on the left is joined to its group on the right by an arrow.
+The last group is the finish_reason line: only then do both calls end, in block order.
 The accent marks the one mismatch to see: call_abc's "index":0 in the file becoming index=1 on screen
 (the two numbers and the arrow between them). Tietou stands under that arrow and points at the red index=1 rows.
 
@@ -15,7 +16,7 @@ from sketch import Sheet
 WIRE, SCREEN = 42, 720
 TOP, STEP = 150, 32
 # Room between the two calls for Tietou, under the arrow she points at.
-GAP, GAP_FROM = 100, 6
+GAP, GAP_FROM = 130, 5
 SIZE = 13
 
 # (wire fragment as parts, screen line as parts); None where a row has nothing on that side.
@@ -31,12 +32,12 @@ ROWS = [
      [("toolcall_delta  ", INK, False), ("index=1", RED, True), (' delta="\\"package"', INK, False)]),
     ([("{", INK, False), ('"index":0', RED, True), (',"function":{"arguments":".json\\"}"}}', INK, False)],
      [("toolcall_delta  ", INK, False), ("index=1", RED, True), (' delta=".json\\"}"', INK, False)]),
-    (None,
-     [("toolcall_end    ", INK, False), ("index=1", RED, True), (' id=call_abc name=read arguments={"path":"package.json"}', INK, False)]),
     ([("{", INK, False), ('"index":1', INK, True), (',"id":"call_def"', INK, False)],
      [("toolcall_start  ", INK, False), ("index=2", INK, True)]),
     (None,
      [("toolcall_delta  ", INK, False), ("index=2", INK, True), (' delta="{\\"path\\":\\"go.mod\\"}"', INK, False)]),
+    ([('"delta":{},"finish_reason":"tool_calls"', INK, False)],
+     [("toolcall_end    ", INK, False), ("index=1", RED, True), (' id=call_abc name=read arguments={"path":"package.json"}', INK, False)]),
     (None,
      [("toolcall_end    ", INK, False), ("index=2", INK, True), (' id=call_def name=read arguments={"path":"go.mod"}', INK, False)]),
 ]
@@ -63,8 +64,9 @@ for row, (wire, screen) in enumerate(ROWS):
 
 # One bracket per group on each side, and an arrow from group to group.
 GROUPS = [(0, 0, 0, 0, "文字 → 第 0 块", "ink"),
-          (1, 4, 1, 5, "调用 0 → 第 1 块", "accent"),
-          (6, 6, 6, 8, "调用 1 → 第 2 块", "ink")]
+          (1, 4, 1, 4, "调用 0 → 第 1 块", "accent"),
+          (5, 5, 5, 6, "调用 1 → 第 2 块", "ink"),
+          (7, 7, 7, 8, "说完了 → 两块一起收尾", "ink")]
 WIRE_EDGE, SCREEN_EDGE = 474, 702
 for wire_first, wire_last, screen_first, screen_last, note, tone in GROUPS:
     wy1, wy2 = row_y(wire_first) - 16, row_y(wire_last) + 6

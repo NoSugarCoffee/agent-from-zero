@@ -1,0 +1,319 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"iter"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"afz/ai"
+)
+
+// testDeps stops the AGENTS.md search at the temp dir, so files above it on the test machine do not count.
+func testDeps(t *testing.T, env map[string]string, faux *ai.Faux) (deps, *strings.Builder, *strings.Builder) {
+	t.Helper()
+	dir := t.TempDir()
+	home := t.TempDir()
+	// Every call is a second later, so each run without -c names a new session file.
+	now := time.Date(2026, 12, 1, 3, 4, 5, 0, time.UTC)
+	var stdout, stderr strings.Builder
+	return deps{
+		Getenv:      func(name string) string { return env[name] },
+		Getwd:       func() (string, error) { return dir, nil },
+		UserHomeDir: func() (string, error) { return home, nil },
+		Now: func() time.Time {
+			now = now.Add(time.Second)
+			return now
+		},
+		Stdin:     strings.NewReader(""),
+		Stdout:    &stdout,
+		Stderr:    &stderr,
+		Interrupt: nil,
+		NewStream: func(cfg ai.OpenAIConfig) ai.StreamFunc {
+			return faux.Stream
+		},
+		ContextCeiling: dir,
+	}, &stdout, &stderr
+}
+
+var fullEnv = map[string]string{
+	"AFZ_BASE_URL": "http://127.0.0.1:1/v1",
+	"AFZ_API_KEY":  "test",
+	"AFZ_MODEL":    "test-model",
+}
+
+func TestRunPrintsTheAnswer(t *testing.T) {
+	faux := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "你好！"}))
+	d, stdout, stderr := testDeps(t, fullEnv, faux)
+
+	if code := run(context.Background(), []string{"-p", "你好"}, d); code != 0 {
+		t.Fatalf("run returned %d, want 0; stderr: %s", code, stderr)
+	}
+	if stdout.String() != "你好！\n" {
+		t.Errorf("stdout is %q, want %q", stdout.String(), "你好！\n")
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr is %q, want empty", stderr.String())
+	}
+	if calls := faux.Calls(); len(calls) != 1 || calls[0].Messages[0] != (ai.UserMessage{Text: "你好"}) {
+		t.Errorf("model got %#v, want one request starting with the prompt", calls)
+	}
+}
+
+func TestRunRejectsBadArguments(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"extra words after the prompt", []string{"-p", "修一下", "README"}},
+		{"empty prompt", []string{"-p", ""}},
+		{"mode without a prompt", []string{"--mode", "json"}},
+		{"unknown flag", []string{"-x"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d, _, stderr := testDeps(t, fullEnv, ai.NewFaux())
+			if code := run(context.Background(), c.args, d); code != 2 {
+				t.Errorf("run returned %d, want 2", code)
+			}
+			if stderr.String() != usage+"\n" {
+				t.Errorf("stderr is %q, want the usage line", stderr.String())
+			}
+		})
+	}
+}
+
+func TestRunRejectsUnknownMode(t *testing.T) {
+	d, _, stderr := testDeps(t, fullEnv, ai.NewFaux())
+	if code := run(context.Background(), []string{"-p", "你好", "--mode", "yaml"}, d); code != 2 {
+		t.Errorf("run returned %d, want 2", code)
+	}
+	if stderr.String() != usage+"\n" {
+		t.Errorf("stderr is %q, want the usage line", stderr.String())
+	}
+}
+
+func TestRunJSONMode(t *testing.T) {
+	faux := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "你好！"}))
+	d, stdout, stderr := testDeps(t, fullEnv, faux)
+	if code := run(context.Background(), []string{"-p", "你好", "--mode", "json"}, d); code != 0 {
+		t.Fatalf("run returned %d, want 0; stderr: %s", code, stderr)
+	}
+	lines := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n")
+	if len(lines) < 2 || lines[0] != `{"type":"agent_start"}` {
+		t.Fatalf("stdout does not start with agent_start:\n%s", stdout)
+	}
+	for i, line := range lines {
+		if !json.Valid([]byte(line)) {
+			t.Errorf("line %d is not JSON: %s", i+1, line)
+		}
+	}
+}
+
+func TestRunInteractiveFromStdin(t *testing.T) {
+	faux := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "你好！"}))
+	d, stdout, stderr := testDeps(t, fullEnv, faux)
+	d.Stdin = strings.NewReader("你好\n")
+	if code := run(context.Background(), nil, d); code != 0 {
+		t.Fatalf("run returned %d, want 0; stderr: %s", code, stderr)
+	}
+	if !strings.Contains(stdout.String(), "你好！\n") {
+		t.Errorf("stdout is %q, want it to contain the answer", stdout.String())
+	}
+	if calls := faux.Calls(); len(calls) != 1 || calls[0].Messages[0] != (ai.UserMessage{Text: "你好"}) {
+		t.Errorf("model got %#v, want one request starting with the typed line", calls)
+	}
+}
+
+// waitForAbort is a model that answers only by being aborted, so a test decides when the run ends.
+func waitForAbort(ctx context.Context, req ai.Context) iter.Seq[ai.AssistantEvent] {
+	return func(yield func(ai.AssistantEvent) bool) {
+		<-ctx.Done()
+		yield(ai.EventError{Message: ai.AssistantMessage{StopReason: ai.StopReasonAborted, ErrorMessage: "Request aborted"}})
+	}
+}
+
+func TestRunInterruptAbortsPrintMode(t *testing.T) {
+	d, stdout, stderr := testDeps(t, fullEnv, ai.NewFaux())
+	d.NewStream = func(cfg ai.OpenAIConfig) ai.StreamFunc { return waitForAbort }
+	interrupt := make(chan os.Signal, 1)
+	interrupt <- os.Interrupt
+	d.Interrupt = interrupt
+
+	done := make(chan int, 1)
+	go func() { done <- run(context.Background(), []string{"-p", "你好"}, d) }()
+	select {
+	case code := <-done:
+		if code != 1 {
+			t.Errorf("run returned %d, want 1", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run did not return within 5 seconds of the interrupt")
+	}
+	if stderr.String() != "error: Request aborted\n" || stdout.Len() != 0 {
+		t.Errorf("stdout %q, stderr %q; want nothing and the abort error", stdout.String(), stderr.String())
+	}
+}
+
+func TestRunReportsSessionFailure(t *testing.T) {
+	d, _, stderr := testDeps(t, fullEnv, ai.NewFaux())
+	missing := filepath.Join(t.TempDir(), "missing")
+	d.Getwd = func() (string, error) { return missing, nil }
+	if code := run(context.Background(), []string{"-p", "你好"}, d); code != 1 {
+		t.Errorf("run returned %d, want 1", code)
+	}
+	if !strings.HasPrefix(stderr.String(), "error: ") || !strings.Contains(stderr.String(), "Cwd") {
+		t.Errorf("stderr is %q, want an error naming the Cwd", stderr.String())
+	}
+}
+
+func TestRunReportsAbortedRun(t *testing.T) {
+	d, stdout, stderr := testDeps(t, fullEnv, ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "你好！"})))
+	// A cancelled ctx is what Ctrl+C produces; the run ends aborted and RunPrint reports it.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if code := run(ctx, []string{"-p", "你好"}, d); code != 1 {
+		t.Errorf("run returned %d, want 1", code)
+	}
+	if stderr.String() != "error: Request aborted\n" {
+		t.Errorf("stderr is %q, want %q", stderr.String(), "error: Request aborted\n")
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout is %q, want empty", stdout.String())
+	}
+}
+
+func TestRunReportsMissingEnv(t *testing.T) {
+	d, _, stderr := testDeps(t, map[string]string{}, ai.NewFaux())
+	if code := run(context.Background(), []string{"-p", "你好"}, d); code != 1 {
+		t.Errorf("run returned %d, want 1", code)
+	}
+	if !strings.HasPrefix(stderr.String(), "error: ") || !strings.Contains(stderr.String(), "AFZ_BASE_URL") {
+		t.Errorf("stderr is %q, want an error naming AFZ_BASE_URL", stderr.String())
+	}
+}
+
+// sessionFiles returns every .jsonl file under home.
+func sessionFiles(t *testing.T, home string) []string {
+	t.Helper()
+	var files []string
+	err := filepath.WalkDir(home, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() && filepath.Ext(path) == ".jsonl" {
+			files = append(files, path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func TestRunSavesAndContinuesASession(t *testing.T) {
+	first := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "甲的回答"}))
+	d, _, stderr := testDeps(t, fullEnv, first)
+	home, _ := d.UserHomeDir()
+	if code := run(context.Background(), []string{"-p", "甲"}, d); code != 0 {
+		t.Fatalf("first run returned %d; stderr: %s", code, stderr)
+	}
+	if files := sessionFiles(t, home); len(files) != 1 {
+		t.Fatalf("home holds session files %v, want one", files)
+	}
+
+	second := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "乙的回答"}))
+	d.NewStream = func(cfg ai.OpenAIConfig) ai.StreamFunc { return second.Stream }
+	if code := run(context.Background(), []string{"-c", "-p", "乙"}, d); code != 0 {
+		t.Fatalf("second run returned %d; stderr: %s", code, stderr)
+	}
+	calls := second.Calls()
+	if len(calls) != 1 {
+		t.Fatalf("model was called %d times, want 1", len(calls))
+	}
+	sent := calls[0].Messages
+	if len(sent) != 3 || sent[0] != (ai.UserMessage{Text: "甲"}) || sent[2] != (ai.UserMessage{Text: "乙"}) {
+		t.Errorf("second request carried %#v, want 甲, its answer, 乙", sent)
+	}
+	if answer, ok := sent[1].(ai.AssistantMessage); !ok || answer.Text() != "甲的回答" {
+		t.Errorf("second message of the request is %#v, want the answer to 甲", sent[1])
+	}
+	if files := sessionFiles(t, home); len(files) != 1 {
+		t.Errorf("home holds session files %v after -c, want still one", files)
+	}
+}
+
+func TestRunNoSession(t *testing.T) {
+	d, _, stderr := testDeps(t, fullEnv, ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "你好！"})))
+	home, _ := d.UserHomeDir()
+	if code := run(context.Background(), []string{"--no-session", "-p", "你好"}, d); code != 0 {
+		t.Fatalf("run returned %d; stderr: %s", code, stderr)
+	}
+	entries, err := os.ReadDir(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("home holds %v, want nothing", entries)
+	}
+}
+
+func TestRunSessionFlagConflict(t *testing.T) {
+	cases := [][]string{
+		{"-c", "--no-session", "-p", "你好"},
+		{"-c", "--session", "s.jsonl"},
+		{"--session", "s.jsonl", "--no-session"},
+	}
+	for _, args := range cases {
+		d, _, stderr := testDeps(t, fullEnv, ai.NewFaux())
+		if code := run(context.Background(), args, d); code != 2 {
+			t.Errorf("run(%q) returned %d, want 2", args, code)
+		}
+		if stderr.String() != usage+"\n" {
+			t.Errorf("run(%q) wrote %q to stderr, want the usage line", args, stderr.String())
+		}
+	}
+}
+
+func TestRunContinueFalseStartsANewSession(t *testing.T) {
+	d, _, stderr := testDeps(t, fullEnv, ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "甲的回答"})))
+	home, _ := d.UserHomeDir()
+	if code := run(context.Background(), []string{"-p", "甲"}, d); code != 0 {
+		t.Fatalf("first run returned %d; stderr: %s", code, stderr)
+	}
+	second := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "乙的回答"}))
+	d.NewStream = func(cfg ai.OpenAIConfig) ai.StreamFunc { return second.Stream }
+	if code := run(context.Background(), []string{"-c=false", "-p", "乙"}, d); code != 0 {
+		t.Fatalf("second run returned %d; stderr: %s", code, stderr)
+	}
+	if sent := second.Calls()[0].Messages; len(sent) != 1 {
+		t.Errorf("request after -c=false carried %d messages, want only the new prompt", len(sent))
+	}
+	if files := sessionFiles(t, home); len(files) != 2 {
+		t.Errorf("home holds session files %v, want two", files)
+	}
+}
+
+func TestRunProtectsPaths(t *testing.T) {
+	faux := ai.NewFaux(
+		ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "write", Arguments: []byte(`{"path":".env","content":"KEY=1"}`)}),
+		ai.FauxMessage(ai.TextContent{Text: "写不了"}),
+	)
+	d, stdout, stderr := testDeps(t, fullEnv, faux)
+	if code := run(context.Background(), []string{"--no-session", "-p", "把 KEY=1 写进 .env"}, d); code != 0 {
+		t.Fatalf("run returned %d, want 0; stderr: %s", code, stderr)
+	}
+	if stdout.String() != "写不了\n" {
+		t.Errorf("stdout is %q, want the answer", stdout.String())
+	}
+	dir, _ := d.Getwd()
+	if _, err := os.Stat(filepath.Join(dir, ".env")); !os.IsNotExist(err) {
+		t.Errorf("Stat(.env) returned %v, want the write blocked", err)
+	}
+	sent := faux.Calls()[1].Messages
+	if got := sent[len(sent)-1]; got != (ai.ToolResultMessage{ToolCallID: "call_1", ToolName: "write", Text: `Path ".env" is protected`, IsError: true}) {
+		t.Errorf("tool result is %#v, want the protected-path error", got)
+	}
+}
