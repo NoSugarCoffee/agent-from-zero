@@ -227,7 +227,7 @@ func IsRetryable(m AssistantMessage) bool
 func IsContextOverflow(m AssistantMessage) bool
 ```
 
-- `IsRetryable`：只看 `StopReason == error` 的消息；`ErrorMessage` 不区分大小写匹配：`HTTP 429`、`HTTP 500`、`HTTP 502`、`HTTP 503`、`HTTP 504`、`rate limit`、`overloaded`、`timeout`、`connection reset`、`connection refused`、`EOF`，以及第 2 章流被截断时的那句错误。`quota`、`billing`、`insufficient` 优先判为不可重试；`IsContextOverflow` 为真时不可重试。
+- `IsRetryable`：只看 `StopReason == error` 的消息；`ErrorMessage` 不区分大小写匹配：`HTTP 429`、`HTTP 500`、`HTTP 502`、`HTTP 503`、`HTTP 504`、`rate limit`、`overloaded`、`timeout`、`connection reset`、`connection refused`、`EOF`，以及第 2 章流被截断时的那句错误。`quota`、`billing`、`insufficient_quota` 优先判为不可重试；`IsContextOverflow` 为真时不可重试。
 - `IsContextOverflow`：`HTTP 413`，或者文字含 `context length`、`context_length_exceeded`、`maximum context`、`too many tokens`、`prompt is too long`、`exceeds the context window` 之一（不区分大小写）。
 - 第 2 章起 `openai.go` 的 HTTP 错误格式是 `openai: HTTP %d: …`，网络错误的格式在代码里查清楚，测试用真实格式。
 
@@ -428,7 +428,7 @@ func ExpandTemplate(body string, args string) string
 - 最后一节「接下来读 pi 的源码」：给一个从 `packages/ai` 往上的阅读顺序，每一步一个入口文件和一句话为什么从这里读，每一步对回教程的哪一章。
 - 结尾回到序章的地图，一句话说现在图上每一块读者都见过了。
 - 素材：调研笔记 `pi-research/ch14.md`（终章的调研）。每个说法都要核对。
-- 验证：`make check` 的章节检查输出 `ok: 14 chapters`（终章没有代码，检查程序把它当作和序章一样的章节）。
+- 验证：`make check` 的章节检查输出 `ok: 13 chapters`（终章没有代码，检查程序把它当作和序章一样的章节）。
 
 ### Task 11: 终章配图
 
@@ -447,4 +447,4 @@ func ExpandTemplate(body string, args string) string
 - 序章：表里第 11 至 13 章和终章改成链接。
 - `site/map.json`：`compact`、`retry`、`skills`、`end` 填上章节；`planned` 清空；`summaries` 加上四章。站点测试里写死「下一个没写的章」的地方，改成没有未写章节时的期望（地图上所有块都是写好的或「只讲不写」的）。
 - 重跑全景地图的脚本，确认第 11 至 13 章变成实心。
-- 验证：`make check` 输出 `ok: 14 chapters` 和站点测试通过；`make site` 后本地起服务，第 11 至 13 章和终章的页面、图片都返回 200，首页地图上的块状态正确。
+- 验证：`make check` 输出 `ok: 13 chapters` 和站点测试通过；`make site` 后本地起服务，第 11 至 13 章和终章的页面、图片都返回 200，首页地图上的块状态正确。
