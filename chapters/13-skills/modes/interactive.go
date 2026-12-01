@@ -157,10 +157,10 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 			case command == treeCommand:
 				out.text(harness.RenderTree(s.SessionManager()))
 				out.prompt()
-			case command == skillsCommand:
+			case isCommand(command, skillsCommand):
 				listSkills(s, out)
 				out.prompt()
-			case command == promptsCommand:
+			case isCommand(command, promptsCommand):
 				listTemplates(s, out)
 				out.prompt()
 			case isCommand(command, compactCommand):
@@ -179,12 +179,19 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 			case strings.HasPrefix(command, bashMark):
 				start(runBash(s, strings.TrimSpace(strings.TrimPrefix(command, bashMark))))
 			case running:
-				s.Steer(line)
+				if err := s.Steer(line); err != nil {
+					out.line("[出错] " + err.Error())
+					continue
+				}
 				out.line(steeredNotice)
 			case s.HasQueuedMessages() && !isExtensionCommand(s, line):
 				// Lines steered into a run that then failed are still queued; through
 				// the same queue they reach the model before this one, in typed order.
-				s.Steer(line)
+				if err := s.Steer(line); err != nil {
+					out.line("[出错] " + err.Error())
+					out.prompt()
+					continue
+				}
 				start(agentRun(s.Continue))
 			default:
 				start(agentRun(func(ctx context.Context) error { return s.Prompt(ctx, line) }))
@@ -371,7 +378,7 @@ func isExtensionCommand(s *harness.AgentSession, line string) bool {
 // isSessionCommand reports whether command is /tree, /branch, /compact, /skills or /prompts, the
 // commands that only work while idle.
 func isSessionCommand(command string) bool {
-	return command == treeCommand || command == skillsCommand || command == promptsCommand ||
+	return command == treeCommand || isCommand(command, skillsCommand) || isCommand(command, promptsCommand) ||
 		isCommand(command, branchCommand) || isCommand(command, compactCommand)
 }
 

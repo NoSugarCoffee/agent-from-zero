@@ -2,8 +2,10 @@ package harness_test
 
 import (
 	"maps"
+	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -155,5 +157,68 @@ func TestLoadSkillsWithoutDirectory(t *testing.T) {
 	skills, diagnostics, err := harness.LoadSkills(t.TempDir())
 	if err != nil || len(skills) != 0 || len(diagnostics) != 0 {
 		t.Errorf("LoadSkills returned %v, %v, %v; want nothing and no error", skills, diagnostics, err)
+	}
+}
+
+func TestParseFrontmatterStripsBOM(t *testing.T) {
+	fields, body, err := harness.ParseFrontmatter("\uFEFF---\ndescription: d\n---\nbody")
+	if err != nil || fields["description"] != "d" || body != "body" {
+		t.Errorf("ParseFrontmatter returned %v, %q, %v; want the description and the body", fields, body, err)
+	}
+}
+
+// Review Focus 5: a skill is listed only if read, which resolves symlinks and stays inside the
+// working directory, can open its file.
+func TestLoadSkillsSymlinks(t *testing.T) {
+	cwd := tempDir(t)
+	outside := tempDir(t)
+	writeFile(t, filepath.Join(outside, "shared", "SKILL.md"), "---\ndescription: Outside.\n---\n")
+	writeFile(t, filepath.Join(cwd, "docs", "inside", "SKILL.md"), "---\ndescription: Inside.\n---\n")
+	writeFile(t, filepath.Join(cwd, ".afz", "skills", "plain", "SKILL.md"), "---\ndescription: Plain.\n---\n")
+	writeFile(t, filepath.Join(outside, "file", "SKILL.md"), "---\ndescription: Outside file.\n---\n")
+	writeFile(t, filepath.Join(cwd, ".afz", "skills", "file", "notes.md"), "x")
+	links := map[string]string{
+		filepath.Join(cwd, ".afz", "skills", "inside"):           filepath.Join(cwd, "docs", "inside"),
+		filepath.Join(cwd, ".afz", "skills", "shared"):           filepath.Join(outside, "shared"),
+		filepath.Join(cwd, ".afz", "skills", "file", "SKILL.md"): filepath.Join(outside, "file", "SKILL.md"),
+	}
+	for link, target := range links {
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("cannot create symlinks here: %v", err)
+		}
+	}
+
+	skills, diagnostics, err := harness.LoadSkills(cwd)
+	if err != nil {
+		t.Fatalf("LoadSkills returned %v", err)
+	}
+	var names []string
+	for _, s := range skills {
+		names = append(names, s.Name)
+	}
+	if want := []string{"inside", "plain"}; !slices.Equal(names, want) {
+		t.Errorf("skills are %v, want %v", names, want)
+	}
+	want := []harness.SkillDiagnostic{
+		{Path: ".afz/skills/file/SKILL.md", Message: "SKILL.md resolves outside the working directory; skipped"},
+		{Path: ".afz/skills/shared/SKILL.md", Message: "SKILL.md resolves outside the working directory; skipped"},
+	}
+	if !reflect.DeepEqual(diagnostics, want) {
+		t.Errorf("diagnostics are %#v, want %#v", diagnostics, want)
+	}
+}
+
+func TestLoadSkillsSymlinkedSkillsDirectoryOutside(t *testing.T) {
+	cwd := tempDir(t)
+	outside := tempDir(t)
+	writeFile(t, filepath.Join(outside, "release-notes", "SKILL.md"), "---\ndescription: d\n---\n")
+	writeFile(t, filepath.Join(cwd, ".afz", "keep"), "")
+	if err := os.Symlink(outside, filepath.Join(cwd, ".afz", "skills")); err != nil {
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+	skills, diagnostics, err := harness.LoadSkills(cwd)
+	if err != nil || len(skills) != 0 || len(diagnostics) != 1 ||
+		diagnostics[0].Message != "SKILL.md resolves outside the working directory; skipped" {
+		t.Errorf("LoadSkills returned %v, %v, %v; want no skill and one outside diagnostic", skills, diagnostics, err)
 	}
 }

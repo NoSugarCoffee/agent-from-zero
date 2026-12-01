@@ -1221,3 +1221,83 @@ func TestBuiltinCommandsAreReservedForTemplates(t *testing.T) {
 		}
 	}
 }
+
+func TestInteractiveSteeredTemplateIsExpanded(t *testing.T) {
+	faux := ai.NewFaux(ai.FauxMessage(readCall("call_1", "a.txt")), text("改好了"))
+	g := newGatedModel(faux, "1:end")
+	r := startInteractive(t, context.Background(), skillsSession(t, g.Stream))
+
+	r.write("看看 a.txt\n")
+	r.waitReached(g, "1:end")
+	r.write("/fix 第3章\n")
+	r.waitOutput("(已插话，这一轮结束后送到)\n", 0)
+	r.releaseModel(g)
+	r.waitOutput("> ", r.waitOutput("改好了\n", 0))
+	r.closeInput()
+	r.waitNil()
+
+	if got := lastUserText(t, faux.Calls()[1]); got != "Fix the typos in 第3章." {
+		t.Errorf("second request ends with %q, want the expanded template", got)
+	}
+}
+
+func TestInteractiveTemplateAfterHeldSteeringIsExpanded(t *testing.T) {
+	// The aborted call returns before taking a scripted answer, so the next run gets the first one.
+	faux := ai.NewFaux(text("两件事都回答"))
+	g := newGatedModel(faux, "1:start")
+	r := startInteractive(t, context.Background(), skillsSession(t, g.Stream))
+
+	r.write("第一行\n")
+	r.waitReached(g, "1:start")
+	r.write("插话\n")
+	r.waitOutput("(已插话，这一轮结束后送到)\n", 0)
+	r.sendInterrupt()
+	held := r.waitOutput("> ", r.waitOutput("(有插话还没送到，会和你的下一条消息一起发出)\n", 0))
+	r.write("/fix 第3章\n")
+	r.waitOutput("> ", r.waitOutput("两件事都回答\n", held))
+	r.closeInput()
+	r.waitNil()
+
+	sent := faux.Calls()[0].Messages
+	got := []ai.Message{sent[len(sent)-2], sent[len(sent)-1]}
+	want := []ai.Message{ai.UserMessage{Text: "插话"}, ai.UserMessage{Text: "Fix the typos in 第3章."}}
+	if !slices.Equal(got, want) {
+		t.Errorf("request ends with %#v, want the steered line, then the expanded template", got)
+	}
+}
+
+func TestInteractiveSteeredSkillThatCannotBeReadIsNotSent(t *testing.T) {
+	faux := ai.NewFaux(text("说完了"))
+	g := newGatedModel(faux, "1:start")
+	r := startInteractive(t, context.Background(), skillsSession(t, g.Stream))
+
+	r.write("讲个故事\n")
+	r.waitReached(g, "1:start")
+	// skillsSession lists release-notes without writing its file.
+	r.write("/skill:release-notes\n")
+	r.waitOutput("[出错] harness: /skill:release-notes: ", 0)
+	r.releaseModel(g)
+	r.waitOutput("> ", r.waitOutput("说完了\n", 0))
+	r.closeInput()
+	r.waitNil()
+
+	if n := len(faux.Calls()); n != 1 {
+		t.Errorf("model called %d times, want 1: the failed expansion is not steered", n)
+	}
+}
+
+func TestInteractiveSkillsAndPromptsIgnoreExtraWords(t *testing.T) {
+	faux := ai.NewFaux()
+	r := startInteractive(t, context.Background(), skillsSession(t, faux.Stream))
+
+	r.write("/skills all\n")
+	at := r.waitOutput("> ", r.waitOutput("Review a chapter.\n", 0))
+	r.write("/prompts all\n")
+	r.waitOutput("> ", r.waitOutput("Fix the typos in $1.\n", at))
+	r.closeInput()
+	r.waitNil()
+
+	if n := len(faux.Calls()); n != 0 {
+		t.Errorf("model called %d times, want 0", n)
+	}
+}

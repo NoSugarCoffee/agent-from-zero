@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"afz/agent"
 	"afz/ai"
@@ -226,7 +227,7 @@ func (s *AgentSession) Prompt(ctx context.Context, text string) error {
 	if command, args, ok := s.findCommand(text); ok {
 		return s.runCommand(ctx, command, args)
 	}
-	text, err := s.expand(text)
+	text, err := s.Expand(text)
 	if err != nil {
 		return err
 	}
@@ -256,15 +257,19 @@ func (s *AgentSession) findCommand(text string) (command Command, args string, o
 	return Command{}, "", false
 }
 
-// expand turns "/skill:name args" into the skill's instructions and "/template args" into the
-// filled template. Any other text is returned as it is.
-func (s *AgentSession) expand(text string) (string, error) {
+// Expand turns "/skill:name args" into the skill's instructions and "/template args" into the
+// filled template; the name ends at the first whitespace. Any other text, an unknown name and a
+// registered extension command included, is returned as it is. The error is for a skill file
+// that can no longer be read.
+func (s *AgentSession) Expand(text string) (string, error) {
 	rest, isCommand := strings.CutPrefix(text, "/")
 	if !isCommand {
 		return text, nil
 	}
-	name, args, _ := strings.Cut(rest, " ")
-	args = strings.TrimSpace(args)
+	name, args := rest, ""
+	if i := strings.IndexFunc(rest, unicode.IsSpace); i >= 0 {
+		name, args = rest[:i], strings.TrimSpace(rest[i:])
+	}
 	if skillName, isSkill := strings.CutPrefix(name, "skill:"); isSkill {
 		i := slices.IndexFunc(s.skills, func(skill Skill) bool { return skill.Name == skillName })
 		if i < 0 {
@@ -292,7 +297,7 @@ func (s *AgentSession) expandSkill(skill Skill, args string) (string, error) {
 	}
 	// The model resolves the skill's relative references against Dir, which read can open.
 	block := fmt.Sprintf("<skill name=\"%s\" location=\"%s\">\nReferences are relative to %s.\n\n%s\n</skill>",
-		xmlEscaper.Replace(skill.Name), xmlEscaper.Replace(skill.Location), skill.Dir, strings.TrimSpace(body))
+		xmlEscaper.Replace(skill.Name), xmlEscaper.Replace(skill.Location), xmlEscaper.Replace(skill.Dir), strings.TrimSpace(body))
 	if args == "" {
 		return block, nil
 	}
@@ -380,11 +385,26 @@ func (s *AgentSession) extensionContext() ExtensionContext {
 	return ExtensionContext{UI: s.ui, HasUI: true, Cwd: s.cwd}
 }
 
-// Steer queues text for delivery after the current turn.
-func (s *AgentSession) Steer(text string) { s.agent.Steer(ai.UserMessage{Text: text}) }
+// Steer queues text for delivery after the current turn. It is expanded as in Prompt, so /name
+// means the same whenever it is typed; when that fails nothing is queued.
+func (s *AgentSession) Steer(text string) error {
+	text, err := s.Expand(text)
+	if err != nil {
+		return err
+	}
+	s.agent.Steer(ai.UserMessage{Text: text})
+	return nil
+}
 
-// FollowUp queues text for delivery when the agent would otherwise stop.
-func (s *AgentSession) FollowUp(text string) { s.agent.FollowUp(ai.UserMessage{Text: text}) }
+// FollowUp queues text for delivery when the agent would otherwise stop, expanded as in Steer.
+func (s *AgentSession) FollowUp(text string) error {
+	text, err := s.Expand(text)
+	if err != nil {
+		return err
+	}
+	s.agent.FollowUp(ai.UserMessage{Text: text})
+	return nil
+}
 
 // Abort cancels the active run, and the waits and retries of a run that failed. It does nothing when idle.
 func (s *AgentSession) Abort() {

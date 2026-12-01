@@ -41,7 +41,15 @@ const (
 // A skill without a description, or whose file cannot be parsed, is skipped; a skill whose name
 // breaks the naming rules still loads. Both get a diagnostic. When two skills share a name, the
 // one in the directory that sorts first stays. The error is for a directory that cannot be read.
+//
+// A SKILL.md that resolves, through symlinks, to outside the working directory is skipped with a
+// diagnostic: the read tool resolves symlinks too and refuses it, so listing it would point the
+// model at a file it cannot open. A symlinked skill directory inside the working directory loads.
 func LoadSkills(cwd string) ([]Skill, []SkillDiagnostic, error) {
+	root, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return nil, nil, fmt.Errorf("harness: load skills: resolve the working directory: %w", err)
+	}
 	entries, err := os.ReadDir(filepath.Join(cwd, filepath.FromSlash(skillsDir)))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
@@ -55,15 +63,24 @@ func LoadSkills(cwd string) ([]Skill, []SkillDiagnostic, error) {
 	claimed := map[string]string{}
 	// os.ReadDir sorts by file name, which makes the first-found rule deterministic.
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		dir := path.Join(skillsDir, entry.Name())
+		// Stat, not entry.IsDir: it follows a symlinked skill directory. A dangling link is no skill.
+		if info, err := os.Stat(filepath.Join(cwd, filepath.FromSlash(dir))); err != nil || !info.IsDir() {
 			continue
 		}
-		dir := path.Join(skillsDir, entry.Name())
 		location := path.Join(dir, skillFileName)
-		data, err := os.ReadFile(filepath.Join(cwd, filepath.FromSlash(location)))
+		resolved, err := filepath.EvalSymlinks(filepath.Join(cwd, filepath.FromSlash(location)))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("harness: load skill: %w", err)
+		}
+		if !isWithin(root, resolved) {
+			diagnostics = append(diagnostics, SkillDiagnostic{Path: location, Message: "SKILL.md resolves outside the working directory; skipped"})
+			continue
+		}
+		data, err := os.ReadFile(resolved)
 		if err != nil {
 			return nil, nil, fmt.Errorf("harness: load skill: %w", err)
 		}
@@ -83,6 +100,12 @@ func LoadSkills(cwd string) ([]Skill, []SkillDiagnostic, error) {
 		skills = append(skills, skill)
 	}
 	return skills, diagnostics, nil
+}
+
+// isWithin reports whether path is root or below it; both must be resolved the same way.
+func isWithin(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // parseSkill turns a SKILL.md into a Skill; ok is false when the skill must be skipped.
@@ -140,8 +163,8 @@ const frontmatterFence = "---"
 // spaces inside. Blank lines are skipped; any other line that is not "key: value" is an error
 // naming its line number.
 func ParseFrontmatter(text string) (fields map[string]string, body string, err error) {
-	// Files written on Windows must parse the same.
-	text = strings.ReplaceAll(text, "\r\n", "\n")
+	// Files written on Windows must parse the same: editors there may add a byte order mark and CRLF.
+	text = strings.ReplaceAll(strings.TrimPrefix(text, "\uFEFF"), "\r\n", "\n")
 	fields = map[string]string{}
 	first, rest, _ := strings.Cut(text, "\n")
 	if first != frontmatterFence {

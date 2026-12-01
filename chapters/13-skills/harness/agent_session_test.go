@@ -1143,3 +1143,52 @@ func TestAgentSessionModelLoadsASkillWithRead(t *testing.T) {
 		t.Errorf("last message is %#v, want the answer that follows the skill", messages[len(messages)-1])
 	}
 }
+
+func TestAgentSessionExpand(t *testing.T) {
+	s := skillSession(t, skillDir(t), ai.NewFaux().Stream, harness.InMemorySession())
+	cases := []struct{ text, want string }{
+		{"/review\t第3章\n错别字", "Review 第3章, focusing on 错别字."},
+		{"/skill:release-notes\nv1.2", releaseNotesBlock + "\n\nv1.2"},
+		{"/nosuch x", "/nosuch x"},
+		{"你好", "你好"},
+	}
+	for _, c := range cases {
+		got, err := s.Expand(c.text)
+		if err != nil || got != c.want {
+			t.Errorf("Expand(%q) = %q, %v; want %q", c.text, got, err, c.want)
+		}
+	}
+}
+
+func TestAgentSessionSteerAndFollowUpExpand(t *testing.T) {
+	faux := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "好"}))
+	s := skillSession(t, skillDir(t), faux.Stream, harness.InMemorySession())
+	if err := s.Steer("/review 第3章 错别字"); err != nil {
+		t.Fatalf("Steer returned %v", err)
+	}
+	if err := s.FollowUp("/skill:release-notes"); err != nil {
+		t.Fatalf("FollowUp returned %v", err)
+	}
+	if err := s.Continue(context.Background()); err != nil {
+		t.Fatalf("Continue returned %v", err)
+	}
+	sent := faux.Calls()[0].Messages
+	want := []ai.Message{ai.UserMessage{Text: "Review 第3章, focusing on 错别字."}}
+	if !reflect.DeepEqual(sent, want) {
+		t.Errorf("first request carried %#v, want the expanded steering message only", sent)
+	}
+	if got := lastMessage(faux.Calls()[len(faux.Calls())-1]); len(faux.Calls()) != 2 || got != (ai.UserMessage{Text: releaseNotesBlock}) {
+		t.Errorf("follow-up request ends with %#v after %d calls, want the expanded skill", got, len(faux.Calls()))
+	}
+}
+
+func TestAgentSessionSkillBlockEscapesDir(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".afz", "skills", "a&b", "SKILL.md"), "---\nname: ab\ndescription: d\n---\nbody\n")
+	s := skillSession(t, dir, ai.NewFaux().Stream, harness.InMemorySession())
+	got, err := s.Expand("/skill:ab")
+	want := "<skill name=\"ab\" location=\".afz/skills/a&amp;b/SKILL.md\">\nReferences are relative to .afz/skills/a&amp;b.\n\nbody\n</skill>"
+	if err != nil || got != want {
+		t.Errorf("Expand returned %q, %v; want %q", got, err, want)
+	}
+}
