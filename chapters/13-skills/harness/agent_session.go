@@ -573,6 +573,10 @@ func (s *AgentSession) Branch(entryID string) error {
 	if err != nil {
 		return err
 	}
+	// Held so a compaction cannot record itself and replace the transcript between the two
+	// steps below, which would leave the transcript on its path and the leaf on this one.
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	// The transcript first: SetMessages refuses while a run is active, and the
 	// leaf must then stay where that run appends.
 	if err := s.agent.SetMessages(messages); err != nil {

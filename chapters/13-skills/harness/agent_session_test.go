@@ -783,6 +783,38 @@ func TestAgentSessionCompactFailureLeavesEverythingAlone(t *testing.T) {
 	}
 }
 
+// Branch and Compact racing must leave the transcript on the path the session leaf points to;
+// otherwise the next prompt sends one conversation and is saved under another.
+func TestAgentSessionBranchDuringCompactKeepsTranscriptAndLeafTogether(t *testing.T) {
+	for range 300 {
+		faux := ai.NewFaux(longAnswer("第一答"), longAnswer("第二答"), answer("第三答"), answer("## Goal\n摘要"))
+		s := compactingSession(t, faux, harness.InMemorySession(), keepLastTurn)
+		promptAll(t, s, "第一问", "第二问", "第三问")
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			s.Compact(context.Background(), "")
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			if err := s.Branch("2"); err != nil {
+				t.Errorf("Branch(2) returned %v", err)
+			}
+		}()
+		close(start)
+		wg.Wait()
+
+		if got, want := s.Messages(), s.SessionManager().BuildContext(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("the transcript\n%#v\ndiffers from the path to leaf %s\n%#v", got, s.SessionManager().LeafID(), want)
+		}
+	}
+}
+
 func TestAgentSessionAutoCompacts(t *testing.T) {
 	t.Run("small window", func(t *testing.T) {
 		faux := ai.NewFaux(longAnswer("第一答"), longAnswer("第二答"), answer("## Goal\n摘要"), answer("第三答"))
