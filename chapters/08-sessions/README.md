@@ -43,7 +43,9 @@ demo 在一个临时目录里放了 `hello.sh`，用假模型跑了三段。三�
 
 第一段问「hello.sh 是做什么的？」，模型调用 `read` 读文件，再回答。跑完以后，demo 把会话文件原样打印出来，一共 5 行，每行是一个 JSON 对象。
 
-第一行 `{"type":"session","version":1}` 是会话头（header），说明这是一个会话文件，格式是第 1 版。后面每行装一条消息，叫一条记录（entry）。`message` 里面的写法你在第 7 章的 JSON 模式里见过，是同一种。
+第一行 `{"type":"session","version":1}` 是会话头（header），说明这是一个会话文件，格式是第 1 版。
+
+后面每行装一条消息，这样的一行叫一条记录（entry）。记录里 `message` 的写法你在第 7 章的 JSON 模式里见过，是同一种。
 
 4 条记录正好是这一轮的 4 条消息：用户的问题，带工具调用 `call_1` 的助手消息，工具结果，最后的回答。`usage` 里的 235 和 238 是假模型数出来的，不用管。
 
@@ -57,7 +59,7 @@ demo 在一个临时目录里放了 `hello.sh`，用假模型跑了三段。三�
 
 ### 从较早的记录分支
 
-第三段，demo 回到记录 4，也就是第一轮的最后一条助手消息，问了另一个问题「能让它打印「你好」吗？」，然后打印整段对话的树。一条记录一行，格式是 `编号 角色: 开头的 30 个字`。带工具调用的助手消息只显示工具名，就是那行 `2 assistant: [read]`。
+第三段，demo 回到记录 4，也就是第一轮的最后一条助手消息，问了另一个问题「能让它打印「你好」吗？」，然后打印整段对话的树。一条记录一行，格式是 `编号 角色: 开头的 30 个字`。带工具调用的助手消息，在文字后面加上方括号括起来的工具名；记录 2 没有文字，只剩一个 `[read]`。
 
 看记录 4 下面。它有两个孩子：`5 user: 怎么运行它？` 是第二段问的，`7 user: 能让它打印「你好」吗？` 是刚才问的。也就是说，记录 7 的 `parentId` 是 `"4"`，不是上一条的 `"6"`。原来那条路 5、6 还在，新的路 7、8 从记录 4 岔出去，这就是分支（branch）。
 
@@ -217,7 +219,7 @@ perl -ni -e 'print if $. <= 3' demo.jsonl
    8 assistant: 写好的回答用完了，下一句会从头开始。顺便说一下：插话会排在队… ←
 ```
 
-新问题成了记录 7，挂在 2 下面，树在 2 那里岔开了。注意 3 到 6 这一段没有越排越靠右：只有一个孩子的记录，孩子和它排在同一列，只有岔开的地方才缩进。
+假模型的台词用完了，这句回答的是「写好的回答用完了」，它不看你问了什么，不要紧，这里要看的是树。新问题成了记录 7，挂在 2 下面，树在 2 那里岔开了。注意 3 到 6 这一段没有越排越靠右：只有一个孩子的记录，孩子和它排在同一列，只有岔开的地方才缩进。
 
 ### 试验 5：分支到工具调用上
 
@@ -318,7 +320,7 @@ type SessionManager struct {
 
 `mu` 这把锁为什么要有，第 7 步再说。
 
-### 第 3 步：追加一行
+### 第 3 步：追加一行（`harness/session_manager.go`）
 
 `AppendMessage` 把一条消息挂在叶子下面：
 
@@ -374,7 +376,7 @@ func (m *SessionManager) AppendMessage(message agent.AgentMessage) (SessionEntry
 
 `n` 是实际写进去的字节数。写失败时，这一行可能已经写进去一部分，这种情况旁白 1 再说。
 
-### 第 4 步：读回来
+### 第 4 步：读回来（`harness/session_manager.go`）
 
 `OpenSession(path)` 读整个文件，交给 `load`。文件不存在不算错，那是一个新会话，第一次 `AppendMessage` 才建文件。
 
@@ -412,9 +414,9 @@ exit status 1
 
 不是 JSON 的行跳过，注释说了原因：那是没写完的半行，试验 2 的半截就是在第 8 行被跳过的。`type` 不是 `"message"` 的记录则返回错误，写明第几行。它是一行完整的 JSON，不是写坏的半行，而是这个程序不认识的记录，和版本号太大一样，不硬读。
 
-这行之后，`decodeEntry` 解出整条记录：编号得是从 1 起的十进制数，不能重复，`parentId` 得指向前面已经读过的记录，最后用第 1 步的 `UnmarshalMessage` 解出消息。全部读完，叶子是文件里的最后一条记录。分支之后又追加过记录的话，最后一条就是最新追加的那条，所以重新打开时，叶子正好停在上次聊到的地方。
+这行之后，`decodeEntry` 解出整条记录：编号得是从 1 起的十进制数，不能重复，`parentId` 得指向前面已经读过的记录，最后用第 1 步的 `UnmarshalMessage` 解出消息。全部读完，叶子是文件里的最后一条记录。分支之后又追加过记录的话，最后一条就是最新追加的那条，所以重新打开时，叶子正好停在上次聊到的地方。反过来，`/branch` 之后一句没说就退出，挪叶子这件事没有写进文件，重新打开时叶子回到文件的最后一条，那次分支就丢了。
 
-### 第 5 步：从叶子走到根
+### 第 5 步：从叶子走到根（`harness/session_manager.go`）
 
 发给模型的对话，是从根到叶子这条路上的消息。`pathLocked` 从一条记录出发，一路找父亲：
 
@@ -437,7 +439,7 @@ func (m *SessionManager) pathLocked(id string) []SessionEntry {
 
 分支也就简单了。`Branch(id)` 检查一下 `id`，把 `leafID` 改成它，不写文件。试验 4 里 `/branch 2` 之后树一点没变，就是这个原因。下一次 `AppendMessage` 时，新记录挂在 2 下面，写进文件的也只是普通的一行。
 
-### 第 6 步：叶子不能停在工具调用和结果之间
+### 第 6 步：叶子不能停在工具调用和结果之间（`harness/session_manager.go`）
 
 `Branch` 检查的是试验 5 的那件事。`openCalls` 沿着路径数一遍，看哪些工具调用还没等到结果：
 
@@ -553,10 +555,10 @@ message_end 时文件有 5 行
 
 demo 自己给了文件路径。`afz` 得自己决定会话存在哪儿，以及 `-c` 接着的「上次」是哪一个。
 
-存在哪儿由 `SessionDir` 和 `NewSessionPath` 决定。每个工作目录有自己的子目录，名字是工作目录的路径把分隔符换成 `-`、两头加 `--`；文件名是会话开始的时刻，用 UTC 写到纳秒。在 `~/work/my app` 里启动 `afz`，会话会存成这样（`you` 换成你的用户名）：
+存在哪儿由 `SessionDir` 和 `NewSessionPath` 决定。每个工作目录有自己的子目录，名字是工作目录的路径去掉开头的分隔符、其余的分隔符换成 `-`、两头加 `--`；文件名是会话开始的时刻，用 UTC 写到纳秒。在 `~/work/my app` 里启动 `afz`，会话会存成这样（`you` 换成你的用户名，文件名里的时刻是举例）：
 
 ```
-~/.afz/sessions/--Users-you-work-my app--/20261201T030405.000000006Z.jsonl
+~/.afz/sessions/--Users-you-work-my app--/20261201T063015.482913000Z.jsonl
 ```
 
 `-c` 在这个目录里找 `MostRecentSession`，也就是修改时间最新的那个 `.jsonl`。按修改时间而不是按文件名找，是因为文件名记的是会话什么时候开始的；你接着聊过一个旧会话，它的修改时间就是刚才，下次 `-c` 接的还是它。
@@ -641,6 +643,8 @@ ok  	afz/tools	6.514s
 
 它不保证一次 `Write` 要么全写进去、要么一点不写。进程在写的半路上被杀，或者磁盘满了，文件里就会留下半行，试验 2 造的就是这种情况。我们的对策是事后收拾：读的时候跳过半行，下次写之前先补一个换行。
 
+`Write` 返回也不等于数据到了磁盘上。我们写完没有调用 `f.Sync()`，数据可能还在操作系统的缓存里。进程被杀不要紧，缓存里的数据系统照样会写下去；可要是整台机器断电，丢的可能就不止最后一行了。
+
 还有一件事这一章没做：两个 `afz` 同时打开同一个会话文件。它们各自记着自己的 `lastID`，会写出同样的编号，文件就加载不了了。平时一个会话只在一个终端里聊，现在知道有这回事就够了。
 
 ## 对照 pi
@@ -667,11 +671,11 @@ ok  	afz/tools	6.514s
 
 **pi 有两种分支。** 第一种是 [`/tree`，在同一个文件里挪叶子](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/sessions.md#L42)，文档说适合几条相关的路放在一起，和我们的 `/branch` 是一回事。差别在选中用户消息时：pi 的 `navigateTree` [把叶子退到这条消息的父亲，把消息的文字放回输入框](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L4268)，让你改一改再发；选别的记录，叶子就停在那条记录上。第二种是 [`/fork`，从一条较早的用户消息另开一个会话](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/sessions.md#L43)，文档说适合岔出去的路要变成另一件事的时候。它调用 [`createBranchedSession`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1654)，把从根到那里的路径复制进一个新文件，新文件的会话头用 [`parentSession` 记下来源文件](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1703)。[`/clone`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/sessions.md#L44) 用的也是新文件这个办法，复制的是当前整条路。我们只做了第一种。
 
-**pi 不拦分支，发请求时再补结果。** pi 的 `navigateTree` 只检查[没有在运行](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L4143)、[目标记录存在](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L4165)，叶子可以停在工具调用上。没有结果的工具调用，由第 5 章对照 pi 里说过的那道保险处理：把对话转成请求时，[遇到新的用户消息，先给没有结果的调用补上结果](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/transform-messages.ts#L243)，文字是 [`No result provided`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/transform-messages.ts#L196)。这道保险补的是每次发出去的请求，在模型层。我们的模型层没有它，所以在会话这一层做了两件事：打开时补结果并写进文件，分支时拒绝停在工具调用上。
+**pi 不拦分支，发请求时再补结果。** pi 的 `navigateTree` 开始前检查[没有在运行](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L4143)、[没有在压缩](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L4146)、[目标记录存在](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L4165)，不看路径上的工具调用有没有结果，叶子可以停在工具调用上。没有结果的工具调用，由第 5 章对照 pi 里说过的那道保险处理：把对话转成请求时，[遇到新的用户消息，先给没有结果的调用补上结果](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/transform-messages.ts#L243)，文字是 [`No result provided`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/transform-messages.ts#L196)。这道保险补的是每次发出去的请求，在模型层。我们的模型层没有它，所以在会话这一层做了两件事：打开时补结果并写进文件，分支时拒绝停在工具调用上。
 
 **会话放在哪，「上次」怎么找。** pi 的会话默认放在 [`~/.pi/agent/sessions/` 下按工作目录分的子目录里](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/sessions.md#L66)，子目录名是[工作目录去掉开头的分隔符，把 `/`、`\` 和 `:` 换成 `-`，两头加 `--`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L592)，我们的 `SessionDir` 照的就是它。文件名是[时间戳加会话 id](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1091)。`--continue` 调 [`continueRecent`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1815)，它找的是[修改时间最新、会话头合法的那个 `.jsonl`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L754)，找不到就新建。`--no-session` [用一个只在内存里的会话](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/main.ts#L406)。
 
-**pi 的 `SessionManager` 没有锁。** JavaScript 的代码跑在一个线程上，pi 写文件用的是同步的 [`appendFileSync`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1199)，一次追加从头到尾不会有别的代码插进来。Go 的存盘监听器和读输入的循环真的跑在两个 goroutine 上，所以要第 7 步的那把锁。
+**pi 的 `SessionManager` 没有锁。** JavaScript 的代码跑在一个线程上，pi 写文件用的是同步的 [`appendFileSync`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1199)，一次追加从头到尾不会有别的代码插进来。Go 的存盘监听器和 `RunInteractive` 的主循环真的跑在两个 goroutine 上，所以要第 7 步的那把锁。
 
 ## 你现在手里有什么
 
