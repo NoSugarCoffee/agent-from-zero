@@ -84,6 +84,12 @@ func TestLocalReadsAndWritesInsideRoot(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(root, "a", "b", "c.txt")); err != nil || string(data) != "你好" {
 		t.Errorf("a/b/c.txt holds %q, %v", data, err)
 	}
+	if err := l.WriteFile(ctx, "dir/sub/new.txt", []byte("deep")); err != nil {
+		t.Fatalf("WriteFile(dir/sub/new.txt) returned %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(root, "dir", "sub", "new.txt")); err != nil || string(data) != "deep" {
+		t.Errorf("dir/sub/new.txt holds %q, %v", data, err)
+	}
 	if err := l.WriteFile(ctx, filepath.Join(root, "abs.txt"), []byte("x")); err != nil {
 		t.Errorf("WriteFile(absolute path inside root) returned %v", err)
 	}
@@ -149,6 +155,28 @@ func TestLocalRejectsSymlinkEscapes(t *testing.T) {
 	if data, err := l.ReadFile(ctx, "alias"); err != nil || string(data) != "inside\n" {
 		t.Errorf("ReadFile(alias) returned %q, %v; want the file inside root", data, err)
 	}
+
+	if err := os.Mkdir(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, "sub", "b.txt"), "b\n", 0o644)
+	symlink(t, "sub", filepath.Join(root, "subdir"))
+	if data, err := l.ReadFile(ctx, "subdir/b.txt"); err != nil || string(data) != "b\n" {
+		t.Errorf("ReadFile(subdir/b.txt) returned %q, %v; want the file through the directory link inside root", data, err)
+	}
+}
+
+func TestLocalRejectsLexicallyOutsidePathsBeforeTouchingTheDisk(t *testing.T) {
+	ctx := context.Background()
+	l, _, parent := newLocal(t)
+	// A file used as a directory: resolving parent/file/x would fail with "not a directory",
+	// which tells the caller that parent/file exists.
+	writeFile(t, filepath.Join(parent, "file"), "", 0o644)
+	for _, path := range []string{"../file/x", filepath.Join(parent, "file", "x")} {
+		_, err := l.ReadFile(ctx, path)
+		assertOutsideRoot(t, "ReadFile("+path+")", err, path)
+		assertOutsideRoot(t, "WriteFile("+path+")", l.WriteFile(ctx, path, []byte("x")), path)
+	}
 }
 
 func TestLocalRootItselfMayBeASymlink(t *testing.T) {
@@ -165,10 +193,22 @@ func TestLocalRootItselfMayBeASymlink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewLocal returned %v", err)
 	}
-	for _, path := range []string{"a.txt", filepath.Join(link, "a.txt"), filepath.Join(real, "a.txt")} {
+	// The fully resolved root is accepted too; an absolute path through some other alias of it
+	// (on macOS, /var/... for /private/var/...) is refused by the check that runs before the disk is touched.
+	resolved, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"a.txt", filepath.Join(link, "a.txt"), filepath.Join(resolved, "a.txt")} {
 		if data, err := l.ReadFile(context.Background(), path); err != nil || string(data) != "hello\n" {
 			t.Errorf("ReadFile(%s) returned %q, %v", path, data, err)
 		}
+	}
+	if err := l.WriteFile(context.Background(), "new/b.txt", []byte("b")); err != nil {
+		t.Fatalf("WriteFile(new/b.txt) returned %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(real, "new", "b.txt")); err != nil || string(data) != "b" {
+		t.Errorf("new/b.txt in the real root holds %q, %v", data, err)
 	}
 }
 

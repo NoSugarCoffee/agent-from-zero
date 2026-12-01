@@ -72,6 +72,18 @@ func TestBashTimeout(t *testing.T) {
 	}
 }
 
+func TestBashAbortedText(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	time.AfterFunc(200*time.Millisecond, cancel)
+
+	got := bashWithin(t, ctx, 2*time.Second, `{"command":"echo started; sleep 30"}`)
+	// bash may report the killed sleep between the two, depending on which of them the signal reaches first.
+	if !got.IsError || !strings.HasPrefix(got.Text, "started\n") || !strings.HasSuffix(got.Text, "\n\nCommand aborted") {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestBashKeepsOnlyTheTailOfEndlessOutput(t *testing.T) {
 	got := bashWithin(t, context.Background(), 3*time.Second, `{"command":"yes","timeout":1}`)
 	if len(got.Text) > tools.MaxBytes+200 {

@@ -2,6 +2,8 @@ package tools_test
 
 import (
 	"context"
+	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -42,5 +44,14 @@ func TestFileToolsReportOutsideRoot(t *testing.T) {
 		if !got.IsError || !strings.Contains(got.Text, "outside the working directory") {
 			t.Errorf("%s %s: %+v", call.Name, call.Arguments, got)
 		}
+	}
+	if _, err := os.Lstat("/etc/afz-test"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Lstat(/etc/afz-test) returned %v, want the file not to exist", err)
+	}
+}
+
+func TestEnvKeepsEnoughOutputForTheBashCut(t *testing.T) {
+	if env.KeptOutputBytes < 2*tools.MaxBytes {
+		t.Errorf("env.KeptOutputBytes is %d, want at least 2*tools.MaxBytes = %d", env.KeptOutputBytes, 2*tools.MaxBytes)
 	}
 }

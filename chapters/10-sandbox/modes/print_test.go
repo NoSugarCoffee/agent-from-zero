@@ -14,16 +14,23 @@ import (
 	"afz/tools"
 )
 
+// localEnv is an env.Local rooted at dir.
+func localEnv(t *testing.T, dir string) *env.Local {
+	t.Helper()
+	local, err := env.NewLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return local
+}
+
 func newSession(t *testing.T, faux *ai.Faux) *harness.AgentSession {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "hello.sh"), []byte("echo hello\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	local, err := env.NewLocal(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	local := localEnv(t, dir)
 	s, err := harness.CreateAgentSession(harness.SessionOptions{
 		Cwd:            dir,
 		Stream:         faux.Stream,

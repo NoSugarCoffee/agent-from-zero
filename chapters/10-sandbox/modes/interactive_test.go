@@ -16,7 +16,6 @@ import (
 
 	"afz/agent"
 	"afz/ai"
-	"afz/env"
 	"afz/extensions/hello"
 	"afz/harness"
 	"afz/modes"
@@ -124,10 +123,7 @@ func newInteractiveSession(t *testing.T, stream ai.StreamFunc, extra []agent.Too
 			t.Fatal(err)
 		}
 	}
-	local, err := env.NewLocal(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	local := localEnv(t, dir)
 	s, err := harness.CreateAgentSession(harness.SessionOptions{
 		Cwd:            dir,
 		Stream:         stream,

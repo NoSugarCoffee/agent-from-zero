@@ -76,16 +76,28 @@ func (l *Local) resolve(path string) (string, error) {
 	if !filepath.IsAbs(abs) {
 		abs = filepath.Join(l.cwd, abs)
 	}
-	real, err := realPath(filepath.Clean(abs))
+	abs = filepath.Clean(abs)
+	// Refused before any file system call: resolving a path outside the root would report
+	// errors such as "not a directory" or "permission denied" that tell whether it exists.
+	// The root may be named by the given path or by its resolved one.
+	if !inside(l.cwd, abs) && !inside(l.root, abs) {
+		return "", &OutsideRootError{Path: path, Root: l.cwd}
+	}
+	real, err := realPath(abs)
 	if err != nil {
 		return "", err
 	}
-	// Rel compares whole path segments, so /work2 does not count as inside /work.
-	rel, err := filepath.Rel(l.root, real)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if !inside(l.root, real) {
 		return "", &OutsideRootError{Path: path, Root: l.cwd}
 	}
 	return real, nil
+}
+
+// inside reports whether path is root or below it. Rel compares whole path segments,
+// so /work2 does not count as inside /work.
+func inside(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // realPath resolves every symlink in an absolute, clean path. For a path that does not exist
@@ -123,8 +135,10 @@ func realPath(path string) (string, error) {
 	}
 }
 
-// keptOutput is twice the 50KB the bash tool shows, so the tool's cut still has whole lines to choose from.
-const keptOutput = 100 * 1024
+// KeptOutputBytes is how much of a command's output Exec keeps. It must stay at least twice the
+// byte limit of the tools' truncation (tools.MaxBytes), so the bash tool's cut still has whole
+// lines to choose from; env cannot import tools, so a test in tools checks it.
+const KeptOutputBytes = 100 * 1024
 
 // Exec runs `bash -c command` in Cwd and waits for it.
 func (l *Local) Exec(ctx context.Context, command string, timeout time.Duration) (ExecResult, error) {
@@ -135,7 +149,7 @@ func (l *Local) Exec(ctx context.Context, command string, timeout time.Duration)
 		defer cancel()
 	}
 
-	output := &tailBuffer{limit: keptOutput}
+	output := &tailBuffer{limit: KeptOutputBytes}
 	cmd := exec.CommandContext(runCtx, "bash", "-c", command)
 	cmd.Dir = l.cwd
 	// One writer for both streams makes exec use a single pipe, so lines keep their arrival order.
