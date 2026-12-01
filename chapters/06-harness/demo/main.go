@@ -1,6 +1,7 @@
 // Command demo runs the harness offline against a scripted model: it prints the
 // system prompt a session builds from AGENTS.md, lets the agent edit and run a
-// shell script while printing every event, and answers one prompt in print mode.
+// shell script while printing each tool call and its result, and answers one
+// prompt in print mode.
 package main
 
 import (
@@ -62,16 +63,10 @@ func run() error {
 
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "== 改一个文件，再运行它 ==")
-	printer := &eventPrinter{out: out}
-	s.Subscribe(printer.print)
+	s.Subscribe(func(e agent.AgentEvent) { printToolTraffic(out, e) })
 	if err := s.Prompt(context.Background(), "把 hello.sh 里的 hello 改成你好，再运行它"); err != nil {
 		return err
 	}
-	var roles []string
-	for _, m := range s.Messages() {
-		roles = append(roles, string(m.Role()))
-	}
-	fmt.Fprintf(out, "对话：%s\n", strings.Join(roles, " "))
 	script, err := os.ReadFile(filepath.Join(dir, "hello.sh"))
 	if err != nil {
 		return err
@@ -114,58 +109,30 @@ func (m *pathMasker) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// eventPrinter prints one line per event. Updates arrive in long runs, so it
-// folds each run into a single line.
-type eventPrinter struct {
-	out     io.Writer
-	inTurn  bool
-	updates int
-}
-
-func (p *eventPrinter) print(e agent.AgentEvent) {
-	if _, ok := e.(agent.MessageUpdate); ok {
-		p.updates++
-		return
-	}
-	if p.updates > 0 {
-		p.line(fmt.Sprintf("message_update       共 %d 个", p.updates))
-		p.updates = 0
-	}
-
+// printToolTraffic prints what the model asked each tool to do, what came
+// back, and the model's answer, as the events arrive.
+func printToolTraffic(out io.Writer, e agent.AgentEvent) {
 	switch e := e.(type) {
-	case agent.TurnStart:
-		p.inTurn = false
-		p.line("turn_start")
-		p.inTurn = true
-		return
-	case agent.TurnEnd:
-		p.inTurn = false
-		p.line(fmt.Sprintf("turn_end             工具结果 %d 条", len(e.ToolResults)))
-		return
-	}
-	p.line(describe(e))
-}
-
-func (p *eventPrinter) line(text string) {
-	if p.inTurn {
-		text = "  " + text
-	}
-	fmt.Fprintln(p.out, text)
-}
-
-func describe(e agent.AgentEvent) string {
-	name := fmt.Sprintf("%-20s", e.Type())
-	switch e := e.(type) {
-	case agent.MessageStart:
-		return fmt.Sprintf("%s 角色=%s", name, e.Message.Role())
-	case agent.MessageEnd:
-		return fmt.Sprintf("%s 角色=%s", name, e.Message.Role())
 	case agent.ToolExecutionStart:
-		return fmt.Sprintf("%s id=%s name=%s", name, e.ToolCallID, e.ToolName)
+		fmt.Fprintf(out, "[工具] %s %s\n", e.ToolName, e.Args)
 	case agent.ToolExecutionEnd:
-		return fmt.Sprintf("%s id=%s name=%s is_error=%t", name, e.ToolCallID, e.ToolName, e.Result.IsError)
-	case agent.AgentEnd:
-		return fmt.Sprintf("%s 新增消息 %d 条", name, len(e.Messages))
+		tag := "[结果]"
+		if e.Result.IsError {
+			tag = "[出错]"
+		}
+		fmt.Fprintf(out, "%s %s\n", tag, firstLine(e.Result.Text))
+	case agent.MessageEnd:
+		if m, ok := e.Message.(ai.AssistantMessage); ok && m.Text() != "" {
+			fmt.Fprintf(out, "[回答] %s\n", m.Text())
+		}
 	}
-	return e.Type()
+}
+
+// firstLine keeps a tool result to one line; … marks that more followed.
+func firstLine(text string) string {
+	first, _, more := strings.Cut(strings.TrimRight(text, "\n"), "\n")
+	if more {
+		return first + "…"
+	}
+	return first
 }

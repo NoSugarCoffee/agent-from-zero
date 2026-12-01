@@ -23,14 +23,16 @@ const contextFileName = "AGENTS.md"
 // LoadContextFiles returns the AGENTS.md of cwd and of each directory above it, outermost first.
 // The walk stops after the directory ceiling; an empty ceiling means the filesystem root.
 func LoadContextFiles(cwd, ceiling string) ([]ContextFile, error) {
-	dir, err := filepath.Abs(cwd)
+	// The ceiling is matched by path, so both sides must be spelled the same way:
+	// absolute, with symlinks resolved (on macOS /var is a link to /private/var).
+	dir, err := resolvePath(cwd)
 	if err != nil {
-		return nil, fmt.Errorf("harness: resolve cwd %q: %w", cwd, err)
+		return nil, fmt.Errorf("harness: resolve cwd: %w", err)
 	}
 	stop := ""
 	if ceiling != "" {
-		if stop, err = filepath.Abs(ceiling); err != nil {
-			return nil, fmt.Errorf("harness: resolve context ceiling %q: %w", ceiling, err)
+		if stop, err = resolvePath(ceiling); err != nil {
+			return nil, fmt.Errorf("harness: resolve context ceiling: %w", err)
 		}
 	}
 
@@ -54,4 +56,12 @@ func LoadContextFiles(cwd, ceiling string) ([]ContextFile, error) {
 	// Outer files are more general; putting them first lets the closer file have the last word.
 	slices.Reverse(files)
 	return files, nil
+}
+
+func resolvePath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
 }

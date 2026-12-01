@@ -19,8 +19,18 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
+// tempDir returns a fresh directory with symlinks resolved, the spelling LoadContextFiles returns.
+func tempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestLoadContextFilesOutermostFirst(t *testing.T) {
-	r := t.TempDir()
+	r := tempDir(t)
 	writeFile(t, filepath.Join(r, "AGENTS.md"), "外层")
 	writeFile(t, filepath.Join(r, "a", "b", "AGENTS.md"), "内层")
 
@@ -59,6 +69,23 @@ func TestLoadContextFilesStopsAtCeiling(t *testing.T) {
 	}
 }
 
+func TestLoadContextFilesSymlinkedCeiling(t *testing.T) {
+	r := tempDir(t)
+	writeFile(t, filepath.Join(r, "real", "AGENTS.md"), "外层")
+	writeFile(t, filepath.Join(r, "real", "a", "AGENTS.md"), "内层")
+	if err := os.Symlink(filepath.Join(r, "real"), filepath.Join(r, "link")); err != nil {
+		t.Fatal(err)
+	}
+
+	files, err := harness.LoadContextFiles(filepath.Join(r, "real", "a"), filepath.Join(r, "link", "a"))
+	if err != nil {
+		t.Fatalf("LoadContextFiles returned %v", err)
+	}
+	if len(files) != 1 || files[0].Content != "内层" {
+		t.Fatalf("got %#v, want only the AGENTS.md of the ceiling reached through the symlink", files)
+	}
+}
+
 func TestLoadContextFilesNoneFound(t *testing.T) {
 	r := t.TempDir()
 	files, err := harness.LoadContextFiles(r, r)
@@ -71,7 +98,7 @@ func TestLoadContextFilesNoneFound(t *testing.T) {
 }
 
 func TestLoadContextFilesUnreadable(t *testing.T) {
-	r := t.TempDir()
+	r := tempDir(t)
 	path := filepath.Join(r, "AGENTS.md")
 	if err := os.Mkdir(path, 0o755); err != nil {
 		t.Fatal(err)

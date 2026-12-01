@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"afz/ai"
 )
 
+// testDeps stops the AGENTS.md search at the temp dir, so files above it on the test machine do not count.
 func testDeps(t *testing.T, env map[string]string, faux *ai.Faux) (deps, *strings.Builder, *strings.Builder) {
 	t.Helper()
 	dir := t.TempDir()
@@ -20,6 +22,7 @@ func testDeps(t *testing.T, env map[string]string, faux *ai.Faux) (deps, *string
 		NewStream: func(cfg ai.OpenAIConfig) ai.StreamFunc {
 			return faux.Stream
 		},
+		ContextCeiling: dir,
 	}, &stdout, &stderr
 }
 
@@ -54,6 +57,44 @@ func TestRunWithoutPromptPrintsUsage(t *testing.T) {
 	}
 	if stderr.String() != "usage: afz -p \"prompt\"\n" {
 		t.Errorf("stderr is %q, want the usage line", stderr.String())
+	}
+}
+
+func TestRunRejectsExtraArguments(t *testing.T) {
+	d, _, stderr := testDeps(t, fullEnv, ai.NewFaux())
+	if code := run(context.Background(), []string{"-p", "修一下", "README"}, d); code != 2 {
+		t.Errorf("run returned %d, want 2", code)
+	}
+	if stderr.String() != "usage: afz -p \"prompt\"\n" {
+		t.Errorf("stderr is %q, want the usage line", stderr.String())
+	}
+}
+
+func TestRunReportsSessionFailure(t *testing.T) {
+	d, _, stderr := testDeps(t, fullEnv, ai.NewFaux())
+	missing := filepath.Join(t.TempDir(), "missing")
+	d.Getwd = func() (string, error) { return missing, nil }
+	if code := run(context.Background(), []string{"-p", "你好"}, d); code != 1 {
+		t.Errorf("run returned %d, want 1", code)
+	}
+	if !strings.HasPrefix(stderr.String(), "error: ") || !strings.Contains(stderr.String(), "Cwd") {
+		t.Errorf("stderr is %q, want an error naming the Cwd", stderr.String())
+	}
+}
+
+func TestRunReportsAbortedRun(t *testing.T) {
+	d, stdout, stderr := testDeps(t, fullEnv, ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "你好！"})))
+	// A cancelled ctx is what Ctrl+C produces; the run ends aborted and RunPrint reports it.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if code := run(ctx, []string{"-p", "你好"}, d); code != 1 {
+		t.Errorf("run returned %d, want 1", code)
+	}
+	if stderr.String() != "error: Request aborted\n" {
+		t.Errorf("stderr is %q, want %q", stderr.String(), "error: Request aborted\n")
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout is %q, want empty", stdout.String())
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"afz/agent"
 	"afz/ai"
@@ -29,18 +30,27 @@ func CreateAgentSession(opts SessionOptions) (*AgentSession, error) {
 	if opts.Cwd == "" {
 		return nil, errors.New("harness: SessionOptions.Cwd is empty; set it to the directory the agent works in")
 	}
-	if info, err := os.Stat(opts.Cwd); err != nil || !info.IsDir() {
-		return nil, fmt.Errorf("harness: SessionOptions.Cwd %s is not a directory", opts.Cwd)
+	// The model is told the cwd in the system prompt; a relative path would tell it nothing.
+	cwd, err := filepath.Abs(opts.Cwd)
+	if err != nil {
+		return nil, fmt.Errorf("harness: resolve SessionOptions.Cwd: %w", err)
+	}
+	info, err := os.Stat(cwd)
+	if err != nil {
+		return nil, fmt.Errorf("harness: SessionOptions.Cwd: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("harness: SessionOptions.Cwd %s is not a directory; set it to the directory the agent works in", cwd)
 	}
 	if opts.Stream == nil {
 		return nil, errors.New("harness: SessionOptions.Stream is nil; pass the model's StreamFunc")
 	}
 
-	files, err := LoadContextFiles(opts.Cwd, opts.ContextCeiling)
+	files, err := LoadContextFiles(cwd, opts.ContextCeiling)
 	if err != nil {
 		return nil, err
 	}
-	systemPrompt := BuildSystemPrompt(PromptOptions{Tools: opts.Tools, ContextFiles: files, Cwd: opts.Cwd})
+	systemPrompt := BuildSystemPrompt(PromptOptions{Tools: opts.Tools, ContextFiles: files, Cwd: cwd})
 	return &AgentSession{
 		agent: agent.NewAgent(agent.AgentOptions{
 			SystemPrompt: systemPrompt,
