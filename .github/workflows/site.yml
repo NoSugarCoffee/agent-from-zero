@@ -10,8 +10,8 @@ on:
 permissions:
   contents: read
 
-# Runs that deploy share one group, so they go one after another in push order and an older build
-# cannot publish after a newer one. Every other run gets a group of its own and never waits.
+# Runs that deploy share one group, so only one of them deploys at a time. The group does not fix
+# their order; the deploy job's own check does. Every other run gets a group of its own.
 concurrency:
   group: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'pages' || format('site-{0}', github.run_id) }}
   cancel-in-progress: false
@@ -38,11 +38,26 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # A run whose commit is no longer the tip of main must not publish: a newer run has
+      # deployed already or is about to, in whichever order the group lets them through.
+      - id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/${{ github.repository }}/commits/main" --jq .sha)
+          if [ "$tip" = "${{ github.sha }}" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "main is at $tip; this run built ${{ github.sha }}, so it does not deploy."
+          fi
       - id: deployment
+        if: steps.tip.outputs.current == 'true'
         uses: actions/deploy-pages@v5
