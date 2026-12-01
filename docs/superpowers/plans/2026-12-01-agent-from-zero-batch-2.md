@@ -563,7 +563,10 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
   - 运行中收到一次 `Interrupt`：调用 `Abort`。空闲时收到：结束，返回 nil。
   - 输入结束（EOF）：空闲时返回 nil；运行中等这次运行结束再返回 nil。
   - `ctx` 取消：中断当前运行，等它结束，返回 nil。
-  - 一次运行结束时，`HasQueuedMessages()` 为真就立刻用 `Continue` 再开一次运行，否则回到提示符。运行以出错或中断结束时不接着跑，回到提示符。
+  - 一次运行结束时，`HasQueuedMessages()` 为真就立刻用 `Continue` 再开一次运行，否则回到提示符。运行以出错或中断结束时不接着跑，回到提示符；这时队列里还有消息就先打印一行 `(有插话还没送到，会和你的下一条消息一起发出)`。
+  - 空闲时提交一行而队列里还有消息：先 `Steer` 这一行，再用 `Continue` 开始运行，模型收到的顺序就是输入的顺序。
+  - 运行中输入 `/quit`：中断这次运行，等它结束，返回 nil。这一行不发给模型。
+  - 中断还没完成时又收到一次 `Interrupt`：立刻返回 nil，不等这次运行。这是工具不理会取消时的出路。
   - 显示：助手的文字随增量到达原样写出，一条助手消息结束时换行；工具开始时一行 `[工具] read {"path":"a.txt"}`；工具结束时一行 `[结果] ` 加结果的第一行（最多 80 个字符，后面还有内容就加 `…`），出错的结果用 `[出错] `；助手消息以出错结束时一行 `[出错] ` 加 `ErrorMessage`，被中断时一行 `[已中断]`。
   - 所有对 `Out` 的写入都在同一个 goroutine 里。一行输入可以超过 64 KB。
 - `cmd/afz`：`-p` 之外加 `--mode`，取值 `text`（默认）或 `json`，只和 `-p` 一起用。没有 `-p` 时进入交互模式，标准输入是 `In`，`os.Interrupt` 接到 `Interrupt` 上，这时 Ctrl+C 不再取消 `ctx`。`deps` 加一个 `Stdin io.Reader` 和一个 `Interrupt <-chan os.Signal`。
