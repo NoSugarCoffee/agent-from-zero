@@ -14,7 +14,7 @@ import (
 
 // SessionOptions configures CreateAgentSession.
 type SessionOptions struct {
-	Cwd            string // absolute; where the search for AGENTS.md starts
+	Cwd            string // where the search for AGENTS.md starts; a relative path is made absolute
 	Stream         ai.StreamFunc
 	Tools          []agent.Tool
 	ContextCeiling string          // passed to LoadContextFiles

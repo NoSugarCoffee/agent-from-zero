@@ -6,7 +6,7 @@
 
 ![一根很长的晾衣绳上夹着四张大纸条，依次写着 user、assistant、toolResult、assistant，小小的铁头站在凳子上，把第五张纸条夹在绳子末尾](illustration/01-pin-it-to-the-line.png)
 
-这一章做完，你手里有一个会话文件（session file）：每条消息结束的那一刻追加一行，进程被杀也最多坏掉最后一行。`afz -c` 接着上次的对话聊，交互模式里 `/tree` 画出整段对话，`/branch 2` 从第 2 条记录换一条路走。代码已经写好了，先跑起来：
+这一章做完，你手里有一个会话文件（session file）：每条消息结束的那一刻追加一行，进程被杀通常只坏最后一行。`afz -c` 接着上次的对话聊，交互模式里 `/tree` 画出整段对话，`/branch 2` 从第 2 条记录换一条路走。代码已经写好了，先跑起来：
 
 ```
 cd chapters/08-sessions

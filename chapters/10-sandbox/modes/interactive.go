@@ -34,6 +34,7 @@ const (
 	bashBusy      = "(运行中不能执行 ! 命令)"
 	steeredNotice = "(已插话，这一轮结束后送到)"
 	heldNotice    = "(有插话还没送到，会和你的下一条消息一起发出)"
+	takenAsNo     = "(这一行当作了回答：不允许)"
 	resultRunes   = 80 // how much of a tool result's first line is shown
 )
 
@@ -121,20 +122,25 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 			// The user's Enter has moved the terminal to a new line.
 			out.midLine = false
 			if waiting != nil {
+				// A steering line typed just before the question appeared is taken as its
+				// answer; say so, or its text would be dropped without a trace.
+				if !isYes(line) && !isPlainNo(line) {
+					out.line(takenAsNo)
+				}
 				answer(isYes(line))
 				continue
 			}
-			// Stray spaces around /tree or /branch must not send it to the model as a prompt.
+			// Spaces around a command, or a line of only spaces, must not send it to the model as a prompt.
 			command := strings.TrimSpace(line)
 			switch {
-			case line == "":
+			case command == "":
 				if !running {
 					out.prompt()
 				}
-			case line == quitCommand && running:
+			case command == quitCommand && running:
 				stopping = true
 				abort()
-			case line == quitCommand:
+			case command == quitCommand:
 				return nil
 			case isSessionCommand(command) && running:
 				// Not steered: the model should not receive a command meant for the program.
@@ -310,6 +316,12 @@ func (u interactiveUI) Confirm(ctx context.Context, title, message string) bool 
 func isYes(line string) bool {
 	answer := strings.ToLower(strings.TrimSpace(line))
 	return answer == "y" || answer == "yes"
+}
+
+// isPlainNo reports whether an answer to a question is n, no or the empty default of (y/N).
+func isPlainNo(line string) bool {
+	answer := strings.ToLower(strings.TrimSpace(line))
+	return answer == "" || answer == "n" || answer == "no"
 }
 
 // isExtensionCommand reports whether Prompt runs line as a registered command

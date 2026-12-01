@@ -345,6 +345,18 @@ func TestInteractiveQuitCommand(t *testing.T) {
 	}
 }
 
+func TestInteractiveSpacesAroundQuitAndBlankLines(t *testing.T) {
+	faux := ai.NewFaux()
+	r := startInteractive(t, context.Background(), interactiveSession(t, faux.Stream))
+
+	r.write("   \n")
+	r.write("  /quit \n")
+	r.waitNil()
+	if n := len(faux.Calls()); n != 0 {
+		t.Errorf("model called %d times, want 0: a line of spaces and a spaced /quit are not prompts", n)
+	}
+}
+
 func TestInteractiveEOFWaitsForTheRun(t *testing.T) {
 	faux := ai.NewFaux(text("完整的答案"))
 	g := newGatedModel(faux, "1:start")
@@ -788,6 +800,19 @@ func TestInteractiveConfirmReadsTheNextLine(t *testing.T) {
 			t.Errorf("bash result %#v, want it blocked", got)
 		}
 	})
+}
+
+func TestInteractiveConfirmOtherLineIsNoAndSaysSo(t *testing.T) {
+	r, _, s := gatedRun(t, "那就不删")
+	at := r.waitOutput(confirmQuestion, 0)
+	r.write("顺便看看 README\n")
+	at = r.waitOutput("(y/N) (这一行当作了回答：不允许)\n[出错] Blocked by user\n", at-len("(y/N) "))
+	r.waitOutput("> ", r.waitOutput("那就不删\n", at))
+	r.closeInput()
+	r.waitNil()
+	if got := bashResult(t, s); !got.IsError {
+		t.Errorf("bash result %#v, want it blocked", got)
+	}
 }
 
 func TestInteractiveConfirmInterruptedMeansNo(t *testing.T) {

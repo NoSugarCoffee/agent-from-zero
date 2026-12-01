@@ -479,7 +479,7 @@ go test ./env -run TestLocal -v
 	systemPrompt := BuildSystemPrompt(PromptOptions{Tools: extensions.tools, ContextFiles: files, Cwd: opts.Env.Cwd()})
 ```
 
-模型在容器里干活，就得告诉它 `/workspace`，宿主机上的路径在容器里不存在。`SessionOptions.Cwd` 还在，仍是宿主机上的目录，`AGENTS.md` 从它开始找，扩展拿到的 `Cwd` 也是它。
+模型在容器里干活，就得告诉它 `/workspace`，宿主机上的路径在容器里不存在。`SessionOptions.Cwd` 还在，仍是宿主机上的目录，`AGENTS.md` 从它开始找，扩展拿到的 `Cwd` 也是它。所以容器版的提示词里，`<project_instructions>` 的 `path` 还是宿主机上的路径，在容器里找不到；这不碍事，说明文件的原文已经整段放在提示词里，模型用不着再去读那个文件。
 
 ### 第 6 步：容器版（`env/docker.go`）
 
@@ -689,12 +689,17 @@ ok  	afz/extensions/permissiongate	0.585s
 
 ```go
 			if waiting != nil {
+				// A steering line typed just before the question appeared is taken as its
+				// answer; say so, or its text would be dropped without a trace.
+				if !isYes(line) && !isPlainNo(line) {
+					out.line(takenAsNo)
+				}
 				answer(isYes(line))
 				continue
 			}
 ```
 
-在等，这一行就是答案，`isYes` 去掉首尾空白、不分大小写，只认 `y` 和 `yes`；`continue` 让它不再往下走，不会被当成插话。试验 5 的 `n` 就是这样被收走的。Ctrl+C 走 `abort`，它第一件事是 `answer(false)`，然后照常中断运行，所以屏幕上先是 `[出错] Blocked by user`，再是 `[已中断]`。输入结束时同样回答「否」。
+在等，这一行就是答案，`isYes` 去掉首尾空白、不分大小写，只认 `y` 和 `yes`；`continue` 让它不再往下走，不会被当成插话。试验 5 的 `n` 就是这样被收走的。答的既不是 `y`、`yes`，也不是 `n`、`no` 或直接回车，多半是问题出来以前刚敲下的一句插话；它照样算「否」，屏幕上另起一行 `(这一行当作了回答：不允许)`，让你知道这句话没有送给模型。Ctrl+C 走 `abort`，它第一件事是 `answer(false)`，然后照常中断运行，所以屏幕上先是 `[出错] Blocked by user`，再是 `[已中断]`。输入结束时同样回答「否」。
 
 ### 第 9 步：接进 `afz`（`cmd/afz/main.go`）
 
@@ -751,6 +756,8 @@ ok  	afz/tools	6.361s
 ```
 
 `Setpgid` 和第 6 章本机版用的是同一个设置，那里是为了一个信号能杀掉整组，这里是为了终端的信号打不到它。Ctrl+C 只到 `afz`，由 `afz` 取消 context，再走第 6 步那条路。`TestDockerCtrlCLeavesNoProcessBehind` 起一个子进程，对它所在的整个进程组发中断信号，检查容器里的命令不在了。
+
+有一种情况容器会留下来：`afz -p --docker` 里第一次按 Ctrl+C 取消运行，第二次按就直接结束 `afz` 进程，来不及走 `Close`，那个一直开着的容器还在，工作目录也还挂在里面。用 `docker ps --filter name=afz-` 找到它，再用 `docker rm -f <名字>` 删掉。
 
 ### 旁白 2：容器挡住的和挡不住的
 

@@ -105,17 +105,17 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 		case line := <-lines:
 			// The user's Enter has moved the terminal to a new line.
 			out.midLine = false
-			// Stray spaces around /tree or /branch must not send it to the model as a prompt.
+			// Spaces around a command, or a line of only spaces, must not send it to the model as a prompt.
 			command := strings.TrimSpace(line)
 			switch {
-			case line == "":
+			case command == "":
 				if !running {
 					out.prompt()
 				}
-			case line == quitCommand && running:
+			case command == quitCommand && running:
 				stopping = true
 				abort()
-			case line == quitCommand:
+			case command == quitCommand:
 				return nil
 			case isSessionCommand(command) && running:
 				// Not steered: the model should not receive a command meant for the program.

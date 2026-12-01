@@ -750,19 +750,21 @@ ok  	afz/modes	0.466s
 		case line := <-lines:
 			// The user's Enter has moved the terminal to a new line.
 			out.midLine = false
+			// Spaces around /quit, or a line of only spaces, must not send it to the model as a prompt.
+			command := strings.TrimSpace(line)
 			switch {
-			case line == "":
+			case command == "":
 				if !running {
 					out.prompt()
 				}
-			case line == quitCommand && running:
+			case command == quitCommand && running:
 				stopping = true
 				abort()
-			case line == quitCommand:
+			case command == quitCommand:
 				return nil
 ```
 
-`switch` 后面不带值时，从上往下找第一个为真的 `case`。空行什么也不做，闲着的时候重新打一个提示符。`/quit` 在闲着时直接返回；正在运行时先中断这次运行，等它结束再返回，这一行不会发给模型。
+`switch` 后面不带值时，从上往下找第一个为真的 `case`。认这三种情况时先去掉行首行尾的空格，只有空格的一行也算空行。空行什么也不做，闲着的时候重新打一个提示符。`/quit` 在闲着时直接返回；正在运行时先中断这次运行，等它结束再返回，这一行不会发给模型。
 
 剩下三种才是消息：
 

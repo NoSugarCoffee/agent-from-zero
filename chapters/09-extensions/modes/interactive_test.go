@@ -342,6 +342,18 @@ func TestInteractiveQuitCommand(t *testing.T) {
 	}
 }
 
+func TestInteractiveSpacesAroundQuitAndBlankLines(t *testing.T) {
+	faux := ai.NewFaux()
+	r := startInteractive(t, context.Background(), interactiveSession(t, faux.Stream))
+
+	r.write("   \n")
+	r.write("  /quit \n")
+	r.waitNil()
+	if n := len(faux.Calls()); n != 0 {
+		t.Errorf("model called %d times, want 0: a line of spaces and a spaced /quit are not prompts", n)
+	}
+}
+
 func TestInteractiveEOFWaitsForTheRun(t *testing.T) {
 	faux := ai.NewFaux(text("完整的答案"))
 	g := newGatedModel(faux, "1:start")
