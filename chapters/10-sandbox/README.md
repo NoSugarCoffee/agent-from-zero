@@ -2,6 +2,8 @@
 
 第 6 章的 `bash` 工具会执行模型给的任何命令，用的是你的账号、你的权限。模型给的命令不可信：它可能理解错你的意思，也可能被某个文件里的一句话带偏。你也许会想，它至少只在项目目录里活动吧？
 
+![一张巨大的木工台旁边，地上的粉笔虚线圈着它，台脚靠着写有 /work 的牌子，小小的铁头拿着粉笔在圈边画线，远处圈外立着抽屉上贴着 secret.txt 的文件柜](illustration/01-draw-the-line.png)
+
 不一定。这一章回答两个问题：工具碰得到什么，执行之前要不要问你。做完，你手里有一个执行环境（execution environment）接口和它的两个实现：本机目录版让文件工具出不了工作目录，容器版把读写文件和执行命令都放进一个 Docker 容器。另外还有一个扩展，在危险的命令执行之前问你一句。代码已经写好了，先跑起来：
 
 ```
@@ -62,6 +64,8 @@ demo 建了一个临时目录，里面放一个 `secret.txt`，内容是「数�
 
 这不是漏洞，是本机目录版的设计边界：它只限制文件工具，执行命令的工具仍然碰得到整台机器上你碰得到的一切。命令里可以写任何路径，可以 `cd /`，可以起一个 Python 去读文件，没法靠检查参数把它们都拦住。所以本机目录版不是安全边界。它挡的是模型顺手写错的路径，比如把文件写到了项目外面。
 
+![铁头站在粉笔线里，手里写着 read 的信封停在线前；她身后标着 bash 的伸缩夹臂从工作台升起，沿着红箭头越过粉笔线，从 secret.txt 的抽屉里夹走一张纸，铁头嘴张成小圆圈指着它](illustration/02-over-the-line.png)
+
 第三段的按规则确认也是一样。它看命令像不像危险命令，像就问你；挡的是失手，挡不住有意绕开的命令，试验 3 会看到一个绕过去的例子。
 
 真正的隔离来自容器版：命令在容器里执行，容器里根本没有工作目录以外的宿主机文件。再进一步，就是把整个 agent 放进容器。
@@ -114,6 +118,8 @@ demo 建了一个临时目录，里面放一个 `secret.txt`，内容是「数�
 ```
 
 `read link` 读出了密码。字面上 `/work/link` 在 `/work` 里面，检查通过；可操作系统打开它时会顺着链接走到外面。工作目录里的符号链接可以指向任何地方，这个链接可能是项目里本来就有的，也可能是模型用 `bash` 刚建的。所以要先解析，再检查。改回去。
+
+![粉笔线圈着的 /work 里有一根木桩，挂着 link 的标签，铁头拉着系在木桩上的绳子往外看，绳子越过粉笔线，另一头系在文件柜 secret.txt 抽屉的把手上](illustration/03-follow-the-string.png)
 
 ### 试验 2：只比字符串前缀
 
@@ -180,6 +186,8 @@ build 不在了
 
 模式可以再加，可 `rm -f -r build`（我们在副本里试过，同样没有被问）、`find build -delete`、`python -c "..."` 都能删目录，列不完。所以按规则确认防的是失手：模型一时手快写了一条 `rm -rf`，你有机会说不。改回去。
 
+![纸条顺着滑槽往下滑，铁头举着镂空 rm -rf 的模板，手里拿着刚截下的 rm -rf build；另一张 rm -f -r build 对不上模板，沿着红箭头滑进标着 bash 的盒子](illustration/04-through-the-gap.png)
+
 ### 试验 4：在容器里再来一次
 
 这个试验要 Docker。没有 Docker 的读者看下面贴的输出就行。
@@ -214,6 +222,8 @@ Command exited with code 1
 这段输出是用 `python:3.12-slim` 跑的：我们的机器上没有 `debian:bookworm-slim`，就在 demo 的副本里把镜像临时换成了本机已有的这个。我们没有用 `debian:bookworm-slim` 实际跑过。输出里和镜像有关的只有 `cat` 的报错和 `uname -s` 的 `Linux`，两个镜像都基于 Debian，用的是同一套 GNU 工具，所以预计你看到的一样。
 
 同样的 `cat ../secret.txt`，这次是 `No such file or directory`：容器里只挂进了 `project` 一个目录，它的上一级在容器里是另一个目录，没有 `secret.txt`。这里没有任何路径检查，`cat` 是照常执行的，只是要的文件不存在。`write notes.txt` 写进了容器里的工作目录，最后一行从宿主机上读到了同样的内容，说明工作目录是同一个目录。`uname -s` 打印 `Linux`：在 macOS 上跑也是 `Linux`，命令确实是在容器里执行的。demo 起的容器还关掉了网络，命令连不出去。
+
+![一个大玻璃罩扣住了标着 /workspace 的工作台，标着 bash 的伸缩夹臂伸到罩壁上被挡住，罩外的 secret.txt 文件柜没人碰到，铁头双手还按在玻璃罩上](illustration/05-under-the-glass.png)
 
 跑完以后 `docker ps -a` 里不会留下 demo 的容器，名字以 `afz-` 开头的那种。用完可以删掉 `~/afz-tmp`。
 
@@ -366,6 +376,8 @@ func NewRead(e env.ExecutionEnv) agent.Tool {
 
 `read link` 停在这里：`realPath` 顺着链接解析到外面的 `secret.txt`，不在 `root` 里，拒绝。试验 1 删掉的就是这几行。最后一行返回的是解析好的路径，读写都用它，不用模型给的那个。检查的和打开的是同一个字符串。
 
+![三条路径走过 resolve：../secret.txt 字面上就在外面，不碰磁盘就拒绝；notes.txt 还不存在，解析上一级再接回，在里面；link 字面在里面，红色是 realPath 顺着链接走到的 /secret.txt，在外面被拒绝，铁头指着它](diagram/resolve-paths.svg)
+
 `inside` 判断一个路径是不是根目录本身或在它下面：
 
 ```go
@@ -484,6 +496,8 @@ go test ./env -run TestLocal -v
 ### 第 6 步：容器版（`env/docker.go`）
 
 容器版不检查路径。它把三种操作都放进一个容器，容器里本来就只有挂进去的工作目录。
+
+![ReadFile、WriteFile、Exec 三行：左边 env.Local 的两个文件方法先调用红色的 l.resolve(path)，Exec 前面没有；右边 env.Docker 的三行都是交给 docker exec 的参数，一起装在红框的容器里，铁头指着 Local 的 Exec 那一行](diagram/three-operations.svg)
 
 `StartDocker` 起一个一直开着的容器：
 
