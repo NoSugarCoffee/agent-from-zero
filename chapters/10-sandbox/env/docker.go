@@ -134,12 +134,14 @@ func (d *Docker) WriteFile(ctx context.Context, path string, data []byte) error 
 
 // groupScript runs the command ($1) in a new session started by setsid, so its pid is the
 // process group of everything the command starts. It leaves that pid in the file ($2) for
-// killGroup and removes the file when the command ends.
-const groupScript = `echo $$ > "$2"; bash -c "$1"; status=$?; rm -f "$2"; exit $status`
+// killGroup and replaces it with "done" when the command ends, so a kill that comes just
+// after can tell a finished command from one that has not started yet. The file stays in
+// the container's /tmp, a few bytes per command, and goes with the container.
+const groupScript = `echo $$ > "$2"; bash -c "$1"; status=$?; echo done > "$2"; exit $status`
 
 // Exec runs `bash -c command` in /workspace inside the container and waits for it.
-// Output limits, TotalLines, timeout and abort mean the same as for Local.Exec. The error is
-// also non-nil when an aborted or timed-out command could not be killed in the container.
+// Output limits, TotalLines, timeout and abort mean the same as for Local.Exec. StopError is
+// set when an aborted or timed-out command could not be killed in the container.
 func (d *Docker) Exec(ctx context.Context, command string, timeout time.Duration) (ExecResult, error) {
 	runCtx := ctx
 	if timeout > 0 {
@@ -186,18 +188,28 @@ func (d *Docker) Exec(ctx context.Context, command string, timeout time.Duration
 	}
 	// A command left running would go on changing files after the model was told it stopped.
 	if killErr != nil {
-		return result, killErr
+		result.StopError = killErr.Error()
 	}
 	return result, nil
 }
 
-// killScript kills the process group whose pid is in the file $1. A cancel can come before
-// the command has written the file, so it waits up to two seconds for it and fails after.
-// Known gaps: a docker exec slower than that to start runs its command after the kill gave
-// up; a command that deletes the file in /tmp cannot be killed; and the command finishing
-// just as the cancel comes removes the file too, which reports a failed kill for a command
-// that is already gone.
-const killScript = `for i in $(seq 20); do if [ -s "$1" ]; then kill -KILL -- "-$(cat "$1")"; rm -f "$1"; exit; fi; sleep 0.1; done
+// killScript kills the process group whose pid is in the file $1, and succeeds at once when
+// the file says the command is done. A cancel can come before the command has written the
+// file, so it waits up to two seconds for it and fails after. A kill that fails because the
+// command ended meanwhile is no failure. Known gaps: a docker exec slower than two seconds
+// to start runs its command after the kill gave up, and a command that deletes its file in
+// /tmp cannot be killed.
+const killScript = `for i in $(seq 20); do
+	pid=$(cat "$1" 2>/dev/null)
+	case "$pid" in
+	done) exit 0 ;;
+	"") sleep 0.1 ;;
+	*)
+		kill -KILL -- "-$pid" 2>/dev/null && exit 0
+		[ "$(cat "$1")" = done ] && exit 0
+		echo "could not kill process group $pid; the command may still be running" >&2; exit 1 ;;
+	esac
+done
 echo "no pid file $1 after 2 seconds; the command may still be running" >&2; exit 1`
 
 // killGroup kills, inside the container, every process the command of pidFile started.

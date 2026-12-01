@@ -149,8 +149,8 @@ func TestDockerAbortLeavesNoProcessBehind(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
 		t.Errorf("Exec returned after %v, want within 3s of the cancel", elapsed)
 	}
-	if !r.Aborted || r.TimedOut || r.ExitCode != -1 {
-		t.Errorf("Exec returned %#v, want Aborted with exit code -1", r)
+	if !r.Aborted || r.TimedOut || r.ExitCode != -1 || r.StopError != "" {
+		t.Errorf("Exec returned %#v, want Aborted with exit code -1 and no StopError", r)
 	}
 	checkGone(t, d)
 }
@@ -165,8 +165,8 @@ func TestDockerTimeout(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 4*time.Second {
 		t.Errorf("Exec returned after %v, want soon after the 1s timeout", elapsed)
 	}
-	if !r.TimedOut || r.Aborted || r.ExitCode != -1 {
-		t.Errorf("Exec returned %#v, want TimedOut with exit code -1", r)
+	if !r.TimedOut || r.Aborted || r.ExitCode != -1 || r.StopError != "" {
+		t.Errorf("Exec returned %#v, want TimedOut with exit code -1 and no StopError", r)
 	}
 	checkGone(t, d)
 }

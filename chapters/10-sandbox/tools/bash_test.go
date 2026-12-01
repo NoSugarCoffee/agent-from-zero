@@ -9,6 +9,7 @@ import (
 
 	"afz/agent"
 	"afz/ai"
+	"afz/env"
 	"afz/tools"
 )
 
@@ -113,5 +114,22 @@ func TestBashFlagsACutLastLine(t *testing.T) {
 func TestBashRejectsNegativeTimeout(t *testing.T) {
 	if got := runBash(t, context.Background(), t.TempDir(), `{"command":"true","timeout":-1}`); !got.IsError || got.Text != "timeout must not be negative" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// unstoppableEnv is an env whose every command was aborted but could not be stopped.
+type unstoppableEnv struct{ env.ExecutionEnv }
+
+func (unstoppableEnv) Exec(ctx context.Context, command string, timeout time.Duration) (env.ExecResult, error) {
+	return env.ExecResult{Output: "started\n", TotalLines: 1, ExitCode: -1, Aborted: true,
+		StopError: "no pid file after 2 seconds; the command may still be running"}, nil
+}
+
+func TestBashShowsAStopFailureAfterTheOutput(t *testing.T) {
+	got := agent.RunToolCall(context.Background(), []agent.Tool{tools.NewBash(unstoppableEnv{})},
+		ai.ToolCall{ID: "c", Name: "bash", Arguments: []byte(`{"command":"sleep 300"}`)})
+	want := "started\n\nCommand aborted\nno pid file after 2 seconds; the command may still be running"
+	if !got.IsError || got.Text != want {
+		t.Fatalf("result %+v, want the error %q", got, want)
 	}
 }

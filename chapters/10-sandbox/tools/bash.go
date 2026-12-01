@@ -50,12 +50,20 @@ func NewBash(e env.ExecutionEnv) agent.Tool {
 
 			switch {
 			case result.Aborted:
-				return "", errors.New(withNote(text, "Command aborted"))
+				return "", errors.New(withNote(text, stopNote("Command aborted", result.StopError)))
 			case result.TimedOut:
-				return "", errors.New(withNote(text, fmt.Sprintf("Command timed out after %d seconds", args.Timeout)))
+				return "", errors.New(withNote(text, stopNote(fmt.Sprintf("Command timed out after %d seconds", args.Timeout), result.StopError)))
 			case result.ExitCode != 0:
 				return "", errors.New(withNote(text, fmt.Sprintf("Command exited with code %d", result.ExitCode)))
 			}
 			return text, nil
 		})
+}
+
+// stopNote is the note for a command that was stopped, followed by why stopping it failed, if it did.
+func stopNote(note, stopError string) string {
+	if stopError == "" {
+		return note
+	}
+	return note + "\n" + stopError
 }

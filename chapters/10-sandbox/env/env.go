@@ -14,6 +14,9 @@ type ExecResult struct {
 	ExitCode   int    // -1 when the command was killed
 	Aborted    bool   // ctx was cancelled
 	TimedOut   bool
+	// StopError says why an aborted or timed-out command could not be stopped; it may still
+	// be running. Empty when it was stopped or ended on its own.
+	StopError string
 }
 
 // ExecutionEnv is where the tools do their work.
@@ -25,8 +28,7 @@ type ExecutionEnv interface {
 	ReadFile(ctx context.Context, path string) ([]byte, error)
 	WriteFile(ctx context.Context, path string, data []byte) error
 	// Exec runs a shell command in Cwd and waits for it. A timeout of 0 means no limit.
-	// The error is non-nil only when the command could not be started, or when an aborted
-	// or timed-out command could not be stopped.
+	// The error is non-nil only when the command could not be started.
 	Exec(ctx context.Context, command string, timeout time.Duration) (ExecResult, error)
 }
 
