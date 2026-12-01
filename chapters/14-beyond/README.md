@@ -113,7 +113,7 @@ Durable 栈走的是另一条路：子 agent 是同一个进程、同一份存�
 
 子进程加 JSON 事件流是一问一答：一个任务进去，一串事件出来，进程退出。RPC · SDK 解决的是另一件事：别的程序要长时间驱动一个 agent，一句接一句地发，中途还要喊停。
 
-最小的做法还是第 7 章的 JSON 事件流做输出，再加一个输入：从标准输入一行读一条命令，比如（示意）`{"type":"prompt","text":"..."}`、`{"type":"abort"}`，分别调用会话的 `Prompt`、`Steer`、`FollowUp`、`Abort`。SDK 是不起子进程，在同一个进程里直接调用这些方法；我们的 demo 直接调用 `harness` 包，就是这种用法。
+最小的做法还是第 7 章的 JSON 事件流做输出，再加一个输入：从标准输入一行读一条命令。pi 的命令格式可以直接借来用：[`{"type": "prompt", "message": "..."}`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/rpc-commands.md#L12)、[`{"type": "steer", "message": "..."}`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/rpc-commands.md#L51)、[`{"type": "follow_up", "message": "..."}`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/rpc-commands.md#L75)、[`{"type": "abort"}`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/rpc-commands.md#L99)，正好对上会话的 `Prompt`、`Steer`、`FollowUp`、`Abort`。pi 对每条命令都回一条 `response`；`prompt` 的回应只表示[这句话被接受了，不表示模型做完了](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/rpc.md#L60)，做没做完还得接着读事件流。SDK 是不起子进程，在同一个进程里直接调用这些方法；我们的 demo 直接调用 `harness` 包，就是这种用法。
 
 pi 的 RPC 模式是[一个长期运行、通过标准输入输出上的 JSON 记录来控制的子进程](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/rpc.md#L3)，第 7 章的对照 pi 讲过。[文档里有一张表对比它和 SDK](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/rpc.md#L7)：同一个进程里的 Node.js 或 Bun 程序用 SDK；别的语言、要隔离进程、编辑器、自己做的界面用 RPC。
 
