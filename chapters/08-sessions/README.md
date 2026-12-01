@@ -51,7 +51,7 @@ demo 在一个临时目录里放了 `hello.sh`，用假模型跑了三段。三�
 
 ### 退出，再启动，继续
 
-第二段模拟退出再启动。demo 扔掉第一段的会话对象，只拿着文件路径重新打开，新建一个会话，问「怎么运行它？」。
+第二段模拟退出再启动。demo 扔掉第一段的 `AgentSession`，只拿着文件路径重新打开，新建一个 `AgentSession`，问「怎么运行它？」。
 
 模型收到了 5 条消息：前 4 条是第一段的那一轮，第 5 条是新问题。前 4 条是从哪儿来的？从文件里读回来的。第一段的对象一样都没留下，带过来的只有那个文件。
 
@@ -172,21 +172,25 @@ perl -ni -e 'print if $. <= 3' demo.jsonl
 2. 输入 `hello.sh 里是什么？`，等它读完文件、回答完；
 3. 输入 `/tree`，再输入 `/branch 2`。
 
-下面的输出是用管道把这几行喂进去得到的，所以你敲的字没有出现在 `> ` 后面；在终端里自己敲，它们会显示在那里。
+下面是我们这边的屏幕：
 
 ```
 == 交互模式（假模型，会话只在内存里，可以试 /tree 和 /branch <id>）==
-> 你好！我是离线的演示模型，回答都是写好的，每一小段之间会停一会儿，好让你来得及动手。趁我还在说，输入一行再回车，试试插话：它会在这一轮结束后送到。也可以按 Ctrl+C 打断我，打断之后还能接着聊。
-> [工具] read {"path":"hello.sh"}
+> 你好
+你好！我是离线的演示模型，回答都是写好的，每一小段之间会停一会儿，好让你来得及动手。趁我还在说，输入一行再回车，试试插话：它会在这一轮结束后送到。也可以按 Ctrl+C 打断我，打断之后还能接着聊。
+> hello.sh 里是什么？
+[工具] read {"path":"hello.sh"}
 [结果] echo hello
 看过了：hello.sh 只有一行，内容是 echo hello，运行它会在终端打印 hello。刚才的 [工具] 和 [结果] 两行，就是我调用 read 工具读文件、拿回结果的过程。读完之后，我才根据结果写出这段回答。
-> 1 user: 你好
+> /tree
+1 user: 你好
 2 assistant: 你好！我是离线的演示模型，回答都是写好的，每一小段之间会停一…
 3 user: hello.sh 里是什么？
 4 assistant: [read]
 5 toolResult: echo hello
 6 assistant: 看过了：hello.sh 只有一行，内容是 echo hel… ←
-> (已回到 2)
+> /branch 2
+(已回到 2)
 1 user: 你好
 2 assistant: 你好！我是离线的演示模型，回答都是写好的，每一小段之间会停一… ←
 3 user: hello.sh 里是什么？
@@ -200,8 +204,10 @@ perl -ni -e 'print if $. <= 3' demo.jsonl
 接着输入 `换个话题：你能做什么？`，等回答说完，再输入 `/tree`：
 
 ```
-> 写好的回答用完了，下一句会从头开始。顺便说一下：插话会排在队列里，等这一轮结束再送到；Ctrl+C 只打断当前这次回答，不会退出程序；空闲时再按一次 Ctrl+C，或者输入 /quit，才会结束。
-> 1 user: 你好
+> 换个话题：你能做什么？
+写好的回答用完了，下一句会从头开始。顺便说一下：插话会排在队列里，等这一轮结束再送到；Ctrl+C 只打断当前这次回答，不会退出程序；空闲时再按一次 Ctrl+C，或者输入 /quit，才会结束。
+> /tree
+1 user: 你好
 2 assistant: 你好！我是离线的演示模型，回答都是写好的，每一小段之间会停一…
 ├─ 3 user: hello.sh 里是什么？
 │  4 assistant: [read]
@@ -215,13 +221,15 @@ perl -ni -e 'print if $. <= 3' demo.jsonl
 
 ### 试验 5：分支到工具调用上
 
-接着上面，输入 `/branch 4`。记录 4 是那条调用 `read` 的助手消息：
+接着上面，输入 `/branch 4`，再输入 `/quit` 退出。记录 4 是那条调用 `read` 的助手消息：
 
 ```
-> [出错] harness: cannot branch to entry 4: tool call call_1 (read) in entry 4 has no result on the way there; branch to entry 5 instead
+> /branch 4
+[出错] harness: cannot branch to entry 4: tool call call_1 (read) in entry 4 has no result on the way there; branch to entry 5 instead
+> /quit
 ```
 
-被拒绝了。叶子要是停在 4，下一个问题会挂在 4 下面，发出去的对话就是「调用 `read`」后面紧跟一个新问题，`call_1` 没有结果，又是试验 3 那种会被模型接口拒绝的请求。所以 `Branch` 不让叶子落在工具调用和它的结果之间，报错里还告诉你可以改从记录 5 分支，那是 `call_1` 的结果。输入 `/quit` 退出。
+被拒绝了。叶子要是停在 4，下一个问题会挂在 4 下面，发出去的对话就是「调用 `read`」后面紧跟一个新问题，`call_1` 没有结果，又是试验 3 那种会被模型接口拒绝的请求。所以 `Branch` 不让叶子落在工具调用和它的结果之间，报错里还告诉你可以改从记录 5 分支，那是 `call_1` 的结果。
 
 ## 现在把它写出来
 
@@ -502,7 +510,7 @@ message_end 时文件有 5 行
 
 存盘失败怎么办？`save` 记下第一个错误，调用 `Abort` 中断这次运行，这次运行后面的消息一条也不再存。接着往下跑的话，用户看到的回答都没存下来，而且它们在树里会挂到丢掉的那条记录的父亲下面，成了一段从没发生过的对话。运行结束后，`Prompt` 返回这个错误，文字以 `save session: ` 开头，`Agent` 的对话也重置回 `BuildContext()`，让内存和文件重新一致。
 
-现在说 `SessionManager` 那把锁。`save` 是监听器，第 5 章说过，监听器跑在调用 `Prompt` 的那个 goroutine 上。第 7 章的交互模式在另一个 goroutine 上跑 `Prompt`，读你输入的循环则在自己的 goroutine 上调 `RenderTree` 和 `Branch`。两个 goroutine 碰同一棵树，所以 `SessionManager` 的每个方法都先上锁。`/tree` 和 `/branch` 只在空闲时能用（第 8 步），可锁不靠这个约定，谁什么时候调都不会出数据竞争。
+现在说 `SessionManager` 那把锁。`save` 是监听器，第 5 章说过，监听器跑在调用 `Prompt` 的那个 goroutine 上。第 7 章的交互模式在另一个 goroutine 上跑 `Prompt`，`RunInteractive` 的主循环则在自己的 goroutine 上调 `RenderTree` 和 `Branch`。两个 goroutine 碰同一棵树，所以 `SessionManager` 的每个方法都先上锁。`/tree` 和 `/branch` 只在空闲时能用（第 8 步），可锁不靠这个约定，谁什么时候调都不会出数据竞争。
 
 `AgentSession` 的 `Branch` 比 `SessionManager` 的多做一件事：
 
@@ -523,7 +531,7 @@ message_end 时文件有 5 行
 
 ### 第 8 步：`/tree` 和 `/branch`（`modes/interactive.go`）
 
-第 7 章的输入循环里，管这两条命令的是三个分支：
+第 7 章 `RunInteractive` 的主循环里，管这两条命令的是三个分支：
 
 ```go
 			case isSessionCommand(command) && running:
