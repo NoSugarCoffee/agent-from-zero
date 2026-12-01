@@ -999,6 +999,7 @@ type BeforeToolCallResult struct {
   2. **预检，按调用顺序一个一个做：** 检查是否已被中断，找到工具，校验参数，调用 `BeforeToolCall`。预检没过的调用当场得到一条出错的工具结果，并当场发出它的 `tool_execution_end`。
   3. **执行，并行：** 通过预检的调用各在一个 goroutine 里执行工具，然后调用 `AfterToolCall`，它们的 `tool_execution_end` 按完成顺序发出。
   4. 工具结果消息仍按调用顺序送回。
+- `BeforeToolCall` 返回之后、工具开始执行之前，各再检查一次是否已被中断；已中断的调用得到出错的结果 `Operation aborted`，工具不执行，`AfterToolCall` 不调用。
 - 被拦下的调用：结果的 `IsError` 为真，文字是 `Reason`，`Reason` 为空时是 `Tool execution was blocked`。工具不执行，`AfterToolCall` 不调用。
 - `AfterToolCall` 对每个执行过的工具都调用，包括执行返回错误和工具 panic 的情况。它返回的消息里 `ToolCallID` 和 `ToolName` 被循环改回这次调用的值。
 - 钩子 panic：`BeforeToolCall` panic 时这个调用得到出错的结果 `beforeToolCall hook failed: <panic 的值>`，工具不执行；`AfterToolCall` panic 时结果换成出错的 `afterToolCall hook failed: <panic 的值>`。`ConvertToLLM` 和 `TransformContext` 的 panic 不拦，它们不许失败。
