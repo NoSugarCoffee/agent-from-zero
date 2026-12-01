@@ -1,0 +1,606 @@
+package modes_test
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"iter"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"afz/agent"
+	"afz/ai"
+	"afz/harness"
+	"afz/modes"
+	"afz/tools"
+)
+
+// gatedModel wraps a Faux so a test can hold a model call at its start, or at
+// its end: after the last event, before the stream returns.
+type gatedModel struct {
+	faux    *ai.Faux
+	holds   []string // points such as "1:start" or "2:end"; call numbers start at 1
+	reached chan string
+	release chan struct{}
+	calls   atomic.Int32
+}
+
+func newGatedModel(faux *ai.Faux, holds ...string) *gatedModel {
+	return &gatedModel{faux: faux, holds: holds, reached: make(chan string), release: make(chan struct{})}
+}
+
+func (g *gatedModel) Stream(ctx context.Context, req ai.Context) iter.Seq[ai.AssistantEvent] {
+	call := g.calls.Add(1)
+	return func(yield func(ai.AssistantEvent) bool) {
+		g.hold(ctx, fmt.Sprintf("%d:start", call))
+		for e := range g.faux.Stream(ctx, req) {
+			if !yield(e) {
+				return
+			}
+		}
+		g.hold(ctx, fmt.Sprintf("%d:end", call))
+	}
+}
+
+// hold blocks at a configured point until the test releases it; an abort releases it too,
+// as a real model call would return when its context is cancelled.
+func (g *gatedModel) hold(ctx context.Context, point string) {
+	if !slices.Contains(g.holds, point) {
+		return
+	}
+	select {
+	case g.reached <- point:
+	case <-ctx.Done():
+		return
+	}
+	select {
+	case <-g.release:
+	case <-ctx.Done():
+	}
+}
+
+// syncBuffer is the Out of a test: RunInteractive writes it while the test reads it.
+type syncBuffer struct {
+	mu      sync.Mutex
+	buf     strings.Builder
+	changed chan struct{} // one pending wake-up is enough: the waiter re-reads everything
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	b.buf.Write(p)
+	b.mu.Unlock()
+	select {
+	case b.changed <- struct{}{}:
+	default:
+	}
+	return len(p), nil
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// interactiveRun drives one RunInteractive call. Every wait ends at the
+// test's 5-second deadline, so a deadlock fails the test instead of hanging it.
+type interactiveRun struct {
+	t         *testing.T
+	timeout   context.Context
+	in        *io.PipeWriter
+	out       *syncBuffer
+	interrupt chan os.Signal
+	done      chan error
+}
+
+// interactiveSession works in a directory holding a.txt (two lines) and long.txt (one line of 100 x),
+// with the coding tools and extra.
+func interactiveSession(t *testing.T, stream ai.StreamFunc, extra ...agent.Tool) *harness.AgentSession {
+	t.Helper()
+	dir := t.TempDir()
+	files := map[string]string{"a.txt": "第一行\n第二行\n", "long.txt": strings.Repeat("x", 100) + "\n"}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := harness.CreateAgentSession(harness.SessionOptions{
+		Cwd:            dir,
+		Stream:         stream,
+		Tools:          append(tools.Coding(dir), extra...),
+		ContextCeiling: dir,
+		Session:        harness.InMemorySession(),
+	})
+	if err != nil {
+		t.Fatalf("CreateAgentSession returned %v", err)
+	}
+	return s
+}
+
+func startInteractive(t *testing.T, ctx context.Context, s *harness.AgentSession) *interactiveRun {
+	t.Helper()
+	timeout, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	inR, inW := io.Pipe()
+	r := &interactiveRun{
+		t:         t,
+		timeout:   timeout,
+		in:        inW,
+		out:       &syncBuffer{changed: make(chan struct{}, 1)},
+		interrupt: make(chan os.Signal),
+		done:      make(chan error, 1),
+	}
+	go func() {
+		r.done <- modes.RunInteractive(ctx, s, modes.InteractiveOptions{In: inR, Out: r.out, Interrupt: r.interrupt})
+	}()
+	t.Cleanup(func() {
+		// Closing the pipe ends the goroutine that RunInteractive leaves blocked reading In.
+		inW.Close()
+		cancel()
+	})
+	return r
+}
+
+func (r *interactiveRun) fail(format string, args ...any) {
+	r.t.Helper()
+	r.t.Fatalf(format+"\nOut so far:\n%s", append(args, r.out.String())...)
+}
+
+// write sends text to In; a pipe write blocks until RunInteractive reads it.
+func (r *interactiveRun) write(text string) {
+	r.t.Helper()
+	written := make(chan error, 1)
+	go func() {
+		_, err := io.WriteString(r.in, text)
+		written <- err
+	}()
+	select {
+	case err := <-written:
+		if err != nil {
+			r.fail("writing %.40q to In: %v", text, err)
+		}
+	case <-r.timeout.Done():
+		r.fail("RunInteractive did not read %.40q from In within 5 seconds", text)
+	}
+}
+
+func (r *interactiveRun) closeInput() { r.in.Close() }
+
+// waitOutput waits until Out contains want at or after byte from, and returns the byte after the match.
+func (r *interactiveRun) waitOutput(want string, from int) int {
+	r.t.Helper()
+	for {
+		if i := strings.Index(r.out.String()[from:], want); i >= 0 {
+			return from + i + len(want)
+		}
+		select {
+		case <-r.out.changed:
+		case <-r.timeout.Done():
+			r.fail("Out did not show %q after byte %d within 5 seconds", want, from)
+		}
+	}
+}
+
+func (r *interactiveRun) sendInterrupt() {
+	r.t.Helper()
+	select {
+	case r.interrupt <- os.Interrupt:
+	case <-r.timeout.Done():
+		r.fail("RunInteractive did not take the interrupt within 5 seconds")
+	}
+}
+
+func (r *interactiveRun) waitReached(g *gatedModel, point string) {
+	r.t.Helper()
+	select {
+	case got := <-g.reached:
+		if got != point {
+			r.fail("model reached %s, want %s", got, point)
+		}
+	case <-r.timeout.Done():
+		r.fail("model did not reach %s within 5 seconds", point)
+	}
+}
+
+func (r *interactiveRun) releaseModel(g *gatedModel) {
+	r.t.Helper()
+	select {
+	case g.release <- struct{}{}:
+	case <-r.timeout.Done():
+		r.fail("the held model call was not waiting for release")
+	}
+}
+
+// wait returns what RunInteractive returned.
+func (r *interactiveRun) wait() error {
+	r.t.Helper()
+	select {
+	case err := <-r.done:
+		return err
+	case <-r.timeout.Done():
+		r.fail("RunInteractive did not return within 5 seconds")
+		return nil
+	}
+}
+
+func (r *interactiveRun) waitNil() {
+	r.t.Helper()
+	if err := r.wait(); err != nil {
+		r.fail("RunInteractive returned %v, want nil", err)
+	}
+}
+
+func text(s string) ai.AssistantMessage { return ai.FauxMessage(ai.TextContent{Text: s}) }
+
+func readCall(id, path string) ai.ToolCall {
+	return ai.ToolCall{ID: id, Name: "read", Arguments: []byte(`{"path":"` + path + `"}`)}
+}
+
+func lastUserText(t *testing.T, req ai.Context) string {
+	t.Helper()
+	last, ok := req.Messages[len(req.Messages)-1].(ai.UserMessage)
+	if !ok {
+		t.Fatalf("request ends with %#v, want a user message", req.Messages[len(req.Messages)-1])
+	}
+	return last.Text
+}
+
+func TestInteractiveAnswersALine(t *testing.T) {
+	faux := ai.NewFaux(text("你好！我在。"))
+	r := startInteractive(t, context.Background(), interactiveSession(t, faux.Stream))
+
+	r.waitOutput("> ", 0)
+	r.write("你好\n")
+	r.waitOutput("> ", r.waitOutput("你好！我在。", 0))
+	r.closeInput()
+	r.waitNil()
+
+	if got, want := r.out.String(), "> 你好！我在。\n> "; got != want {
+		t.Errorf("Out is %q, want %q", got, want)
+	}
+}
+
+func TestInteractiveLineDuringRunSteers(t *testing.T) {
+	faux := ai.NewFaux(ai.FauxMessage(readCall("call_1", "a.txt")), text("两个文件都看了"))
+	g := newGatedModel(faux, "1:end")
+	r := startInteractive(t, context.Background(), interactiveSession(t, g.Stream))
+
+	r.write("看看 a.txt\n")
+	r.waitReached(g, "1:end")
+	r.write("顺便看看 long.txt\n")
+	r.waitOutput("(已插话，这一轮结束后送到)\n", 0)
+	r.releaseModel(g)
+	r.waitOutput("> ", r.waitOutput("两个文件都看了\n", 0))
+	r.closeInput()
+	r.waitNil()
+
+	calls := faux.Calls()
+	if len(calls) != 2 {
+		t.Fatalf("model called %d times, want 2", len(calls))
+	}
+	if got := lastUserText(t, calls[1]); got != "顺便看看 long.txt" {
+		t.Errorf("second request ends with %q, want the line typed during the run", got)
+	}
+}
+
+func TestInteractiveInterruptAbortsTheRunButNotTheProgram(t *testing.T) {
+	// The aborted call returns before taking a scripted answer, so the next line gets the first one.
+	faux := ai.NewFaux(text("这次说完了"))
+	g := newGatedModel(faux, "1:start")
+	r := startInteractive(t, context.Background(), interactiveSession(t, g.Stream))
+
+	r.write("讲个故事\n")
+	r.waitReached(g, "1:start")
+	r.sendInterrupt()
+	r.waitOutput("> ", r.waitOutput("[已中断]\n", 0))
+	r.write("再讲一次\n")
+	r.waitOutput("这次说完了\n", 0)
+	r.closeInput()
+	r.waitNil()
+}
+
+func TestInteractiveInterruptWhenIdleExits(t *testing.T) {
+	faux := ai.NewFaux()
+	r := startInteractive(t, context.Background(), interactiveSession(t, faux.Stream))
+
+	r.waitOutput("> ", 0)
+	r.sendInterrupt()
+	r.waitNil()
+	if n := len(faux.Calls()); n != 0 {
+		t.Errorf("model called %d times, want 0", n)
+	}
+}
+
+func TestInteractiveQuitCommand(t *testing.T) {
+	faux := ai.NewFaux()
+	r := startInteractive(t, context.Background(), interactiveSession(t, faux.Stream))
+
+	r.write("\n")
+	r.write("/quit\n")
+	r.waitNil()
+	if n := len(faux.Calls()); n != 0 {
+		t.Errorf("model called %d times, want 0: neither the empty line nor /quit is a prompt", n)
+	}
+}
+
+func TestInteractiveEOFWaitsForTheRun(t *testing.T) {
+	faux := ai.NewFaux(text("完整的答案"))
+	g := newGatedModel(faux, "1:start")
+	r := startInteractive(t, context.Background(), interactiveSession(t, g.Stream))
+
+	r.write("你好\n")
+	r.waitReached(g, "1:start")
+	r.closeInput()
+	select {
+	case err := <-r.done:
+		r.fail("RunInteractive returned %v while the model call was still held", err)
+	default:
+	}
+	r.releaseModel(g)
+	r.waitNil()
+	if !strings.Contains(r.out.String(), "完整的答案\n") {
+		t.Errorf("Out lacks the full answer: %q", r.out.String())
+	}
+}
+
+func TestInteractiveContextCancelStopsTheRun(t *testing.T) {
+	faux := ai.NewFaux(text("不会出现"))
+	g := newGatedModel(faux, "1:start")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := startInteractive(t, ctx, interactiveSession(t, g.Stream))
+
+	r.write("你好\n")
+	r.waitReached(g, "1:start")
+	cancel()
+	r.waitNil()
+	if !strings.Contains(r.out.String(), "[已中断]\n") {
+		t.Errorf("Out lacks [已中断]: %q", r.out.String())
+	}
+}
+
+func TestInteractiveQueuedLineIsNotLost(t *testing.T) {
+	// Held at the stream's end, the line is still taken by the run in flight.
+	t.Run("held at the stream's end", func(t *testing.T) {
+		faux := ai.NewFaux(text("第一个回答"), text("第二个回答"))
+		g := newGatedModel(faux, "1:end")
+		s := interactiveSession(t, g.Stream)
+		r := startInteractive(t, context.Background(), s)
+		checkQueuedLine(r, faux, func() {
+			r.waitReached(g, "1:end")
+			r.write("第二行\n")
+			r.waitOutput("(已插话，这一轮结束后送到)\n", 0)
+			r.releaseModel(g)
+		})
+	})
+
+	// Held in agent_end, the run has taken its queues for the last time; only Continue delivers the line.
+	t.Run("held at agent_end", func(t *testing.T) {
+		faux := ai.NewFaux(text("第一个回答"), text("第二个回答"))
+		s := interactiveSession(t, faux.Stream)
+		atAgentEnd := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		// Subscribed before RunInteractive, so this listener holds agent_end before the mode sees it.
+		s.Subscribe(func(e agent.AgentEvent) {
+			if e.Type() == "agent_end" {
+				once.Do(func() {
+					close(atAgentEnd)
+					<-release
+				})
+			}
+		})
+		r := startInteractive(t, context.Background(), s)
+		checkQueuedLine(r, faux, func() {
+			select {
+			case <-atAgentEnd:
+			case <-r.timeout.Done():
+				r.fail("the run did not reach agent_end within 5 seconds")
+			}
+			r.write("第二行\n")
+			r.waitOutput("(已插话，这一轮结束后送到)\n", 0)
+			close(release)
+		})
+	})
+}
+
+// checkQueuedLine sends a first line, lets hold time a second one, and checks
+// that the second line reaches the model without any further input.
+func checkQueuedLine(r *interactiveRun, faux *ai.Faux, hold func()) {
+	r.t.Helper()
+	r.write("第一行\n")
+	hold()
+	r.waitOutput("> ", r.waitOutput("第二个回答\n", 0))
+	calls := faux.Calls()
+	if len(calls) != 2 {
+		r.fail("model called %d times, want 2", len(calls))
+	}
+	if got := lastUserText(r.t, calls[1]); got != "第二行" {
+		r.t.Errorf("second request ends with %q, want the queued line", got)
+	}
+	r.closeInput()
+	r.waitNil()
+}
+
+func TestInteractiveShowsToolsAndErrors(t *testing.T) {
+	t.Run("tool results", func(t *testing.T) {
+		faux := ai.NewFaux(
+			ai.FauxMessage(readCall("call_1", "a.txt"), readCall("call_2", "missing.txt"), readCall("call_3", "long.txt")),
+			text("看完了"),
+		)
+		r := startInteractive(t, context.Background(), interactiveSession(t, faux.Stream))
+		r.write("看看这些文件\n")
+		r.waitOutput("> ", r.waitOutput("看完了\n", 0))
+		r.closeInput()
+		r.waitNil()
+
+		out := r.out.String()
+		// The typed line ends with the user's Enter, so the first tool line follows the prompt directly.
+		starts := "> " +
+			`[工具] read {"path":"a.txt"}` + "\n" +
+			`[工具] read {"path":"missing.txt"}` + "\n" +
+			`[工具] read {"path":"long.txt"}` + "\n"
+		if !strings.HasPrefix(out, starts) {
+			t.Errorf("Out does not start with the three tool lines in call order:\n%s", out)
+		}
+		// Results arrive in completion order, so each is looked for on its own.
+		for _, want := range []string{
+			"\n[结果] 第一行…\n",
+			"\n[结果] " + strings.Repeat("x", 80) + "…\n",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("Out lacks %q:\n%s", want, out)
+			}
+		}
+		if !strings.Contains(out, "\n[出错] ") {
+			t.Errorf("Out lacks a line starting with [出错] for missing.txt:\n%s", out)
+		}
+	})
+
+	t.Run("model error", func(t *testing.T) {
+		faux := ai.NewFaux(ai.AssistantMessage{StopReason: ai.StopReasonError, ErrorMessage: "boom"})
+		r := startInteractive(t, context.Background(), interactiveSession(t, faux.Stream))
+		r.write("你好\n")
+		r.waitOutput("> ", r.waitOutput("[出错] boom\n", 0))
+		r.closeInput()
+		r.waitNil()
+	})
+}
+
+func TestInteractiveLongLine(t *testing.T) {
+	faux := ai.NewFaux(text("收到"))
+	r := startInteractive(t, context.Background(), interactiveSession(t, faux.Stream))
+	line := strings.Repeat("长", 100*1024/3+1) // over 100 KB in UTF-8
+
+	r.write(line + "\n")
+	r.waitOutput("收到\n", 0)
+	r.closeInput()
+	r.waitNil()
+	if got := lastUserText(t, faux.Calls()[0]); got != line {
+		t.Errorf("model got a line of %d bytes, want %d", len(got), len(line))
+	}
+}
+
+func TestInteractiveSteeredLineSurvivesAnAbortedRun(t *testing.T) {
+	// The aborted call returns before taking a scripted answer, so the next run gets the first one.
+	faux := ai.NewFaux(text("两件事都回答"))
+	g := newGatedModel(faux, "1:start")
+	r := startInteractive(t, context.Background(), interactiveSession(t, g.Stream))
+
+	r.write("第一行\n")
+	r.waitReached(g, "1:start")
+	r.write("插话\n")
+	r.waitOutput("(已插话，这一轮结束后送到)\n", 0)
+	r.sendInterrupt()
+	held := r.waitOutput("(有插话还没送到，会和你的下一条消息一起发出)\n", r.waitOutput("[已中断]\n", 0))
+	r.waitOutput("> ", held)
+	r.write("新的一行\n")
+	r.waitOutput("两件事都回答\n", 0)
+	r.closeInput()
+	r.waitNil()
+
+	calls := faux.Calls()
+	if len(calls) != 1 {
+		t.Fatalf("model called %d times, want 1", len(calls))
+	}
+	sent := calls[0].Messages
+	got := []ai.Message{sent[len(sent)-2], sent[len(sent)-1]}
+	want := []ai.Message{ai.UserMessage{Text: "插话"}, ai.UserMessage{Text: "新的一行"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("request ends with %#v, want the steered line, then the new line", got)
+	}
+}
+
+func TestInteractiveQuitDuringRunAbortsAndReturns(t *testing.T) {
+	faux := ai.NewFaux(text("不会出现"))
+	g := newGatedModel(faux, "1:start")
+	r := startInteractive(t, context.Background(), interactiveSession(t, g.Stream))
+
+	r.write("讲个故事\n")
+	r.waitReached(g, "1:start")
+	r.write("/quit\n")
+	r.waitNil()
+
+	out := r.out.String()
+	if !strings.Contains(out, "[已中断]\n") || strings.Contains(out, "已插话") {
+		t.Errorf("Out is %q, want the run aborted and /quit not steered", out)
+	}
+	if n := len(faux.Calls()); n != 0 {
+		t.Errorf("model answered %d requests, want 0", n)
+	}
+}
+
+func TestInteractiveSecondInterruptReturnsWithoutWaiting(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	// The tool ignores cancellation, as a badly behaved one would; only the test ends it.
+	stuck := agent.NewTool("stuck", "Blocks until the test releases it.", []byte(`{"type":"object"}`),
+		func(ctx context.Context, args struct{}) (string, error) {
+			close(started)
+			<-release
+			return "released", nil
+		})
+	t.Cleanup(func() { close(release) })
+	faux := ai.NewFaux(ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "stuck", Arguments: []byte(`{}`)}))
+	r := startInteractive(t, context.Background(), interactiveSession(t, faux.Stream, stuck))
+
+	r.write("跑一下\n")
+	select {
+	case <-started:
+	case <-r.timeout.Done():
+		r.fail("the tool did not start within 5 seconds")
+	}
+	r.sendInterrupt()
+	r.sendInterrupt()
+	r.waitNil()
+}
+
+func TestInteractiveTreeAndBranchCommands(t *testing.T) {
+	faux := ai.NewFaux(text("第一答"), text("第二答"))
+	r := startInteractive(t, context.Background(), interactiveSession(t, faux.Stream))
+
+	r.write("第一问\n")
+	at := r.waitOutput("> ", r.waitOutput("第一答\n", 0))
+	r.write("第二问\n")
+	at = r.waitOutput("> ", r.waitOutput("第二答\n", at))
+	r.write("/tree\n")
+	at = r.waitOutput("> ", r.waitOutput("      4 assistant: 第二答 ←\n", at))
+	r.write("/branch 2\n")
+	at = r.waitOutput("(已回到 2)\n", at)
+	at = r.waitOutput("> ", r.waitOutput("  2 assistant: 第一答 ←\n", at))
+	r.write("/branch 99\n")
+	r.waitOutput("> ", r.waitOutput("[出错] ", at))
+	r.closeInput()
+	r.waitNil()
+
+	if n := len(faux.Calls()); n != 2 {
+		t.Errorf("model called %d times, want 2: the commands are not prompts", n)
+	}
+}
+
+func TestInteractiveBranchWhileRunning(t *testing.T) {
+	faux := ai.NewFaux(text("说完了"))
+	g := newGatedModel(faux, "1:start")
+	r := startInteractive(t, context.Background(), interactiveSession(t, g.Stream))
+
+	r.write("讲个故事\n")
+	r.waitReached(g, "1:start")
+	r.write("/tree\n")
+	r.waitOutput("(运行中不能用这条命令)\n", 0)
+	r.write("/branch 1\n")
+	r.waitOutput("(运行中不能用这条命令)\n(运行中不能用这条命令)\n", 0)
+	r.releaseModel(g)
+	r.waitOutput("> ", r.waitOutput("说完了\n", 0))
+	r.closeInput()
+	r.waitNil()
+
+	if n := len(faux.Calls()); n != 1 {
+		t.Errorf("model called %d times, want 1: a command typed during a run is not steered", n)
+	}
+}
