@@ -157,7 +157,7 @@ func printEvent(e agent.AgentEvent) {
 		fmt.Println(tag, e.Result.Text)
 	case agent.MessageEnd:
 		if m, ok := e.Message.(ai.AssistantMessage); ok && m.Text() != "" {
-			fmt.Println("[助手]", m.Text())
+			fmt.Println("[回答]", m.Text())
 		}
 	}
 }

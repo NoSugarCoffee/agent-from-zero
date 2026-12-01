@@ -624,6 +624,9 @@ func TestInteractiveBangRunsACommand(t *testing.T) {
 	g := newGatedModel(faux, "2:start")
 	r := startInteractive(t, context.Background(), interactiveSession(t, g.Stream))
 
+	// A bare ! has nothing to run and is ignored like an empty line.
+	r.write("!\n")
+	r.waitOutput("> > ", 0)
 	r.write("!echo hi\n")
 	at := r.waitOutput("> ", r.waitOutput("> hi\n", 0))
 	r.write("!exit 3\n")
@@ -675,5 +678,45 @@ func TestInteractiveExtensionCommandAndNotify(t *testing.T) {
 	r.waitNil()
 	if n := len(faux.Calls()); n != 0 {
 		t.Errorf("model called %d times, want 0", n)
+	}
+}
+
+func TestInteractiveCommandWhileSteeringIsHeld(t *testing.T) {
+	faux := ai.NewFaux(text("不会说完"))
+	g := newGatedModel(faux, "1:start")
+	var hasUI []bool
+	s := extensionSession(t, g.Stream, hello.Extension, func(api *harness.ExtensionAPI) {
+		api.RegisterCommand(harness.Command{Name: "ui", Description: "Report the UI.",
+			Run: func(ctx context.Context, args string, ec harness.ExtensionContext) error {
+				hasUI = append(hasUI, ec.HasUI)
+				return nil
+			}})
+	})
+	r := startInteractive(t, context.Background(), s)
+
+	r.write("第一行\n")
+	r.waitReached(g, "1:start")
+	r.write("插话\n")
+	r.waitOutput("(已插话，这一轮结束后送到)\n", 0)
+	r.sendInterrupt()
+	held := r.waitOutput("> ", r.waitOutput("(有插话还没送到，会和你的下一条消息一起发出)\n", 0))
+	r.write("/hello 铁头\n")
+	at := r.waitOutput("> ", r.waitOutput("[通知] Hello, 铁头!\n", held))
+	r.write("/ui\n")
+	r.waitOutput("> ", at)
+	r.closeInput()
+	r.waitNil()
+
+	if n := g.calls.Load(); n != 1 {
+		t.Errorf("model called %d times, want 1: a command is not steered to the model", n)
+	}
+	if !s.HasQueuedMessages() {
+		t.Error("the held steering line is gone; the commands must leave it queued")
+	}
+	if err := s.Prompt(context.Background(), "/ui"); err != nil {
+		t.Fatalf("Prompt(/ui) returned %v", err)
+	}
+	if !slices.Equal(hasUI, []bool{true, false}) {
+		t.Errorf("HasUI was %v, want true during RunInteractive and false after it returned", hasUI)
 	}
 }

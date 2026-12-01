@@ -353,4 +353,93 @@ func TestExtensionContextReportsUI(t *testing.T) {
 	if notices := ui.all(); !slices.Equal(notices, []string{"有人吗"}) {
 		t.Errorf("bound UI got %q, want only the notice sent after BindUI", notices)
 	}
+	s.BindUI(nil)
+	if err := promptWithin(t, s, "/ui"); err != nil {
+		t.Fatalf("Prompt(/ui) returned %v", err)
+	}
+	if got[2].HasUI || len(ui.all()) != 1 {
+		t.Errorf("after BindUI(nil) HasUI is %v and the old UI got %q, want false and nothing new", got[2].HasUI, ui.all())
+	}
+}
+
+func TestExtensionRegistrationAfterFactoryIsIgnored(t *testing.T) {
+	var saved *harness.ExtensionAPI
+	s := extensionSession(t, t.TempDir(), ai.NewFaux().Stream, func(api *harness.ExtensionAPI) { saved = api })
+	saved.RegisterCommand(harness.Command{Name: "late", Description: "", Run: nil})
+	if n := len(s.Commands()); n != 0 {
+		t.Errorf("Commands() has %d commands, want 0: a registration after the factory returned is ignored", n)
+	}
+}
+
+func TestExtensionContextHandlerPanicIsSkipped(t *testing.T) {
+	faux := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "好"}))
+	var received []agent.AgentMessage
+	s := extensionSession(t, t.TempDir(), faux.Stream,
+		func(api *harness.ExtensionAPI) {
+			api.OnContext(func(ctx context.Context, messages []agent.AgentMessage) []agent.AgentMessage {
+				messages[0] = ai.UserMessage{Text: "改了一半"}
+				panic("坏了")
+			})
+		},
+		func(api *harness.ExtensionAPI) {
+			api.OnContext(func(ctx context.Context, messages []agent.AgentMessage) []agent.AgentMessage {
+				received = messages
+				return messages
+			})
+		},
+	)
+	ui := &recordingUI{}
+	s.BindUI(ui)
+	if err := promptWithin(t, s, "你好"); err != nil {
+		t.Fatalf("Prompt returned %v", err)
+	}
+	want := []agent.AgentMessage{ai.UserMessage{Text: "你好"}}
+	if !reflect.DeepEqual(received, want) {
+		t.Errorf("the handler after the panicking one got %#v, want the messages as they were %#v", received, want)
+	}
+	if got := faux.Calls(); len(got) != 1 || !reflect.DeepEqual(got[0].Messages, harness.ConvertToLLM(want)) {
+		t.Errorf("model requests %#v, want one carrying the unchanged messages", got)
+	}
+	if notices := ui.all(); !slices.Equal(notices, []string{"extension handler failed: 坏了"}) {
+		t.Errorf("UI got %q, want the failure notice", notices)
+	}
+}
+
+func TestExtensionEventHandlerPanicLosesOnlyThatEvent(t *testing.T) {
+	faux := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "好"}))
+	var seen []string
+	s := extensionSession(t, t.TempDir(), faux.Stream, func(api *harness.ExtensionAPI) {
+		api.OnEvent(func(e agent.AgentEvent) {
+			if e.Type() == "agent_start" {
+				panic("坏了")
+			}
+			seen = append(seen, e.Type())
+		})
+	})
+	ui := &recordingUI{}
+	s.BindUI(ui)
+	if err := promptWithin(t, s, "你好"); err != nil {
+		t.Fatalf("Prompt returned %v", err)
+	}
+	if len(seen) == 0 || seen[0] != "turn_start" || seen[len(seen)-1] != "agent_end" {
+		t.Errorf("handler saw %v, want every event after agent_start", seen)
+	}
+	if notices := ui.all(); !slices.Equal(notices, []string{"extension handler failed: 坏了"}) {
+		t.Errorf("UI got %q, want the failure notice", notices)
+	}
+}
+
+func TestExtensionToolResultHandlerPanicBecomesAnErrorResult(t *testing.T) {
+	faux := ai.NewFaux(ai.FauxMessage(call("call_1", "echo", `{"text":"回声"}`)), ai.FauxMessage(ai.TextContent{Text: "好"}))
+	s := extensionSession(t, t.TempDir(), faux.Stream, registerEcho, func(api *harness.ExtensionAPI) {
+		api.OnToolResult(func(context.Context, harness.ToolResultEvent, harness.ExtensionContext) ai.ToolResultMessage {
+			panic("坏了")
+		})
+	})
+	if err := promptWithin(t, s, "回个声"); err != nil {
+		t.Fatalf("Prompt returned %v", err)
+	}
+	if got := toolResultOf(t, faux.Calls()[1]); !got.IsError || got.Text != "afterToolCall hook failed: 坏了" {
+		t.Errorf("tool result is %#v, want the afterToolCall failure", got)
+	}
 }

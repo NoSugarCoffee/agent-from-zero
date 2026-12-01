@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -64,6 +65,7 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 	// shown before anything the run does after it.
 	notices := make(chan string)
 	s.BindUI(interactiveUI{notices: notices, returned: returned})
+	defer s.BindUI(nil)
 
 	lines := make(chan string)
 	inputEnded := make(chan error, 1)
@@ -124,6 +126,11 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 			case isSessionCommand(command):
 				branch(s, out, strings.TrimSpace(strings.TrimPrefix(command, branchCommand)))
 				out.prompt()
+			case command == bashMark:
+				// Nothing to run; like an empty line.
+				if !running {
+					out.prompt()
+				}
 			case strings.HasPrefix(command, bashMark) && running:
 				out.line(bashBusy)
 			case strings.HasPrefix(command, bashMark):
@@ -131,7 +138,7 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 			case running:
 				s.Steer(line)
 				out.line(steeredNotice)
-			case s.HasQueuedMessages():
+			case s.HasQueuedMessages() && !isExtensionCommand(s, line):
 				// Lines steered into a run that then failed are still queued; through
 				// the same queue they reach the model before this one, in typed order.
 				s.Steer(line)
@@ -232,6 +239,14 @@ func (u interactiveUI) Notify(message string) {
 	case u.notices <- message:
 	case <-u.returned:
 	}
+}
+
+// isExtensionCommand reports whether Prompt runs line as a registered command
+// instead of sending it to the model; such a line must not be steered.
+func isExtensionCommand(s *harness.AgentSession, line string) bool {
+	rest, ok := strings.CutPrefix(line, "/")
+	name, _, _ := strings.Cut(rest, " ")
+	return ok && slices.ContainsFunc(s.Commands(), func(c harness.Command) bool { return c.Name == name })
 }
 
 // isSessionCommand reports whether command is /tree or /branch, the commands that only work while idle.

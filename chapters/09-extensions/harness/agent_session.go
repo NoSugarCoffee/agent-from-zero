@@ -31,7 +31,7 @@ type AgentSession struct {
 	systemPrompt string
 	session      *SessionManager
 	cwd          string
-	extensions   *ExtensionAPI
+	extensions   registered
 
 	// saveMu orders every append to the session file, so the file holds the
 	// messages in the order of the transcript.
@@ -100,7 +100,7 @@ func CreateAgentSession(opts SessionOptions) (*AgentSession, error) {
 	// message_end whose line is already in the file.
 	s.agent.Subscribe(s.save)
 	for _, handler := range extensions.onEvent {
-		s.agent.Subscribe(handler)
+		s.agent.Subscribe(s.eventListener(handler))
 	}
 	return s, nil
 }
@@ -209,6 +209,8 @@ func (s *AgentSession) runCommand(ctx context.Context, command Command, args str
 //
 // A command that bash could not start, or that ctx aborted, is not recorded. In
 // every case where the command ran, the returned message holds what it printed.
+// That includes ErrBusy from a run that started while the command ran: the
+// command has run, but it is not recorded.
 func (s *AgentSession) RunBash(ctx context.Context, command string) (BashExecutionMessage, error) {
 	// Checked first so a command typed during a run never runs; AppendMessage
 	// below checks again for a run that started while the command ran.
@@ -245,7 +247,8 @@ func (s *AgentSession) RunBash(ctx context.Context, command string) (BashExecuti
 	return message, nil
 }
 
-// BindUI gives the session the UI of the mode that drives it.
+// BindUI gives the session the UI of the mode that drives it. BindUI(nil) unbinds it:
+// handlers then see HasUI false and a UI that does nothing.
 func (s *AgentSession) BindUI(ui UI) {
 	s.uiMu.Lock()
 	defer s.uiMu.Unlock()
