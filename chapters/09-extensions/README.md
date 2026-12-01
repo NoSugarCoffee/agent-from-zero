@@ -56,7 +56,7 @@ demo 在一个临时目录里放了 `hello.sh`，用假模型跑了四段，每�
 
 ### 你自己跑的命令
 
-`> !cat hello.sh` 是 demo 替你在交互模式里敲的一行。以 `!` 开头的行是一条 shell 命令，你自己跑，不经过模型。命令打印出 `echo hello`。接着 demo 问了一句「这个脚本做什么？」。
+`> !cat hello.sh` 这一行是 demo 自己打印的，样子照着你在交互模式里敲下的一行；打印完，demo 直接调用会话的 `RunBash` 跑 `cat hello.sh`。交互模式里，以 `!` 开头的行就是这样一条 shell 命令，你自己跑，不经过模型。命令打印出 `echo hello`。接着 demo 问了一句「这个脚本做什么？」。
 
 看最后几行。对话里有三条消息，第一条的角色是 `bashExecution`。它是 harness 自己的消息类型，记着你跑的命令和命令的输出。可模型这一次收到的是两条 `user`，第一条以 ``Ran `cat hello.sh` `` 开头。同一条消息，在对话里是一个样子，发给模型时成了另一个样子。
 
@@ -64,13 +64,13 @@ demo 在一个临时目录里放了 `hello.sh`，用假模型跑了四段，每�
 
 ### 命令
 
-`/hello 铁头` 是一条斜杠命令（slash command），也是扩展 `hello` 注册的。它打出一行 `[通知] Hello, 铁头!`，模型被请求了 0 次。以 `/` 开头、又正好是某条命令的文字，在发给模型之前就被截下来，交给扩展处理。
+`/hello 铁头` 是一条斜杠命令（slash command），也是扩展 `hello` 注册的。它打出一行 `[通知] Hello, 铁头!`，模型被请求了 0 次。空闲时，以 `/` 开头、又正好是某条命令的文字，在发给模型之前就被截下来，交给扩展处理。
 
 四段里，循环做的事和前几章一样：请求模型，执行工具，送回结果。新东西都在循环外面。下面先让它们一个个出点状况。
 
 ## 动手试六次
 
-试验 1 改 `harness/agent_session.go`，其余改 `demo/main.go`，改完运行 `go run ./demo`。每做完一个，就用 `git checkout` 把改过的文件改回原样，再做下一个。
+试验 1 改 `harness/agent_session.go`，试验 2 到 5 改 `demo/main.go`，改完运行 `go run ./demo`；试验 6 不改代码。每做完一个，就用 `git checkout` 把改过的文件改回原样，再做下一个。
 
 ### 试验 1：拿掉 `ConvertToLLM`
 
@@ -100,6 +100,12 @@ echo hello
 ### 试验 2：拿掉 `protectedpaths`
 
 `demo/main.go` 的 `newSession` 里列着每个会话用的扩展。把 `protectedpaths` 从列表里拿掉，import 里的 `"afz/extensions/protectedpaths"` 也要删，Go 不许留着没用的 import：
+
+```diff
+ 	"afz/extensions/hello"
+-	"afz/extensions/protectedpaths"
+ 	"afz/harness"
+```
 
 ```diff
 -		Extensions:     []harness.Extension{hello.Extension, protectedpaths.New()},
@@ -242,7 +248,7 @@ echo hello
 
 `!exit 3` 让 shell 以退出码 3 结束，屏幕上是 `[退出码 3]`。模型说话的时候敲 `!ls`，命令没有跑，只有一行 `(运行中不能执行 ! 命令)`，原因在第 6 步。
 
-最有意思的是 `/tree`，它画的是第 8 章的会话树。两条 `!` 命令是记录 1 和 2，角色 `bashExecution`，和对话里的其他消息排在一起。demo 的会话只在内存里；在 `afz` 里，它们会和别的记录一样存进会话文件。`/hello 铁头` 不在树里：命令没有碰对话。
+最有意思的是 `/tree`，它画的是第 8 章那棵记录的树。两条 `!` 命令是记录 1 和 2，角色 `bashExecution`，和对话里的其他消息排在一起。demo 的会话只在内存里；在 `afz` 里，它们会和别的记录一样存进会话文件。`/hello 铁头` 不在树里：命令没有碰对话。
 
 ## 现在把它写出来
 
@@ -302,7 +308,7 @@ func requestMessages(ctx context.Context, conversation []AgentMessage, cfg LoopC
 }
 ```
 
-两个钩子都没配时，`keepModelMessages` 只留下 `ai.UserMessage`、`ai.AssistantMessage`、`ai.ToolResultMessage`，这就是试验 1 里 `bashExecution` 消失的地方。配了的话，先交给 `TransformContext`，再交给 `ConvertToLLM`。
+`keepModelMessages` 只留下 `ai.UserMessage`、`ai.AssistantMessage`、`ai.ToolResultMessage`，其余扔掉。没有 `ConvertToLLM` 时，函数总是用它收尾：两个钩子都没配，直接走开头那个分支；只配了 `TransformContext`，先改写，再走最后一行。试验 1 就是后一种：删掉 `ConvertToLLM` 以后 `TransformContext` 还在，`bashExecution` 是在最后一行的 `keepModelMessages` 里被扔掉的。配了 `ConvertToLLM`，翻译就全交给它。
 
 为什么要两个钩子，一个不够吗？它们干的是两件事。`TransformContext` 拿到的还是对话里的原样消息，`bashExecution` 还认得出来，它决定这一次请求带上哪些消息，比如去掉太早的几条。`ConvertToLLM` 只管翻译，把每条消息变成模型认识的样子。先挑，再翻译。
 
@@ -317,11 +323,7 @@ func requestMessages(ctx context.Context, conversation []AgentMessage, cfg LoopC
 		tool, failure, ok := prepareToolCall(ctx, tools, call)
 		if ok && cfg.BeforeToolCall != nil {
 			failure, ok = runBeforeToolCall(ctx, cfg.BeforeToolCall, call)
-			// The hook may have waited for a person who aborted meanwhile; an
-			// approval given then must not start a tool that ignores ctx.
-			if ok && ctx.Err() != nil {
-				failure, ok = abortedResult(call), false
-			}
+			// ...
 		}
 		if !ok {
 			results[i] = failure
@@ -346,17 +348,21 @@ func requestMessages(ctx context.Context, conversation []AgentMessage, cfg LoopC
 
 设想一个钩子要问你「允许写 a.txt 吗？」。模型一次要了三个写入，三个问题同时冒出来，你在一个终端里没法一个个答。第 10 章的权限确认就是这样一个钩子。
 
-循环里那个 `ctx.Err()` 的检查，注释也说了：钩子可能在等人回答，等的时候人按了 Ctrl+C。这时就算钩子说「放行」，也不能再开始执行工具，因为工具不一定听 `ctx` 的话。
+上面省略的几行，是问完钩子以后再查一次 `ctx`：
+
+```go
+			// The hook may have waited for a person who aborted meanwhile; an
+			// approval given then must not start a tool that ignores ctx.
+			if ok && ctx.Err() != nil {
+				failure, ok = abortedResult(call), false
+			}
+```
+
+注释说了原因：钩子可能在等人回答，等的时候人按了 Ctrl+C。这时就算钩子说「放行」，也不能再开始执行工具，因为工具不一定听 `ctx` 的话。
 
 `runBeforeToolCall` 把钩子的回答变成结果：
 
 ```go
-	// A broken hook must not take the agent down; the call fails like any other.
-	defer func() {
-		if r := recover(); r != nil {
-			failure, ok = errorResult(call, fmt.Sprintf("beforeToolCall hook failed: %v", r)), false
-		}
-	}()
 	verdict := hook(ctx, call)
 	if !verdict.Block {
 		return ai.ToolResultMessage{}, true
@@ -368,7 +374,18 @@ func requestMessages(ctx context.Context, conversation []AgentMessage, cfg LoopC
 	return errorResult(call, reason), false
 ```
 
-拦下时，`Reason` 是空的就用 `Tool execution was blocked`。钩子是别人写的代码，它要是 panic，`recover` 把 panic 变成一条出错的结果，文字以 `beforeToolCall hook failed: ` 开头，工具不执行，agent 接着跑。
+拦下时，`Reason` 是空的就用 `Tool execution was blocked`。钩子是别人写的代码，它要是 panic 呢？函数开头还有一段：
+
+```go
+	// A broken hook must not take the agent down; the call fails like any other.
+	defer func() {
+		if r := recover(); r != nil {
+			failure, ok = errorResult(call, fmt.Sprintf("beforeToolCall hook failed: %v", r)), false
+		}
+	}()
+```
+
+`recover` 把 panic 变成一条出错的结果，文字以 `beforeToolCall hook failed: ` 开头，工具不执行，agent 接着跑。
 
 ### 第 4 步：执行还是并行，执行完再改一次（`runPreparedCall`）
 
@@ -384,7 +401,7 @@ func requestMessages(ctx context.Context, conversation []AgentMessage, cfg LoopC
 	}
 ```
 
-预检要一个一个来，执行为什么不也一个一个来？因为工具可能很慢。第 4 章说过，模型想同时读三个文件，一个一个跑要等三份时间，它们互不相干，可以同时跑。预检只是查一查、问几句话，排队不费多少时间。
+预检要一个一个来，执行为什么不也一个一个来？因为工具可能很慢。第 4 章说过，模型想同时读三个文件，一个一个跑要等三份时间，它们互不相干，可以同时跑。预检多数时候只是查一查，很快。会问人的钩子确实会让后面的调用等着，可那正是要的：人一次只答得了一个问题，答完一个才轮到下一个。
 
 `runPreparedCall` 里先再查一次 `ctx`，然后执行，执行完交给 `AfterToolCall`：
 
@@ -484,7 +501,7 @@ type Message interface{ Role() Role }
   user："这个脚本做什么？"
 ```
 
-一行 ``Ran `cat hello.sh` ``，下面是用三个反引号围起来的输出。退出码不是 0 时，后面再加一个空行和 `Command exited with code 3` 这样一句；没有输出时，代码块里写 `(no output)`。改回去。
+一行 ``Ran `cat hello.sh` ``，下面是用三个反引号围起来的输出。输出末尾的换行被去掉了，`hello.sh` 打印的是 `echo hello\n`，代码块里只有 `echo hello`，不留空行。退出码不是 0 时，后面再加一个空行和 `Command exited with code 3` 这样一句；没有输出时，代码块里写 `(no output)`。改回去。
 
 这条消息还要能存进会话文件。`MarshalJSON` 把它写成 `{"role":"bashExecution","command":"ls","output":"a.txt\n","exitCode":0}`，字段名照第 7 章定下的规矩。读回来用 `UnmarshalMessage`：先看 `role`，是 `bashExecution` 就自己解，否则交给第 8 章的 `ai.UnmarshalMessage`。`harness/session_manager.go` 读记录时改用它：
 
@@ -530,7 +547,7 @@ func (a *Agent) AppendMessage(message AgentMessage) error {
 
 它不请求模型，也不发事件，只往对话末尾加一条。注释说了为什么运行中不行：运行中循环也在往对话里加消息，这时插进来的一条，可能正好落在一个工具调用和它的结果中间。第 5 章说过，模型接口不收这样的对话。所以运行中 `RunBash` 返回 `ErrBusy`，交互模式打印试验 6 那行 `(运行中不能执行 ! 命令)`。
 
-进会话文件是第 8 章的 `SessionManager.AppendMessage`。两次追加都在第 8 章那把 `saveMu` 锁里做，这样一次刚开始的运行不会把它的第一条消息存到这条前面去。`RunBash` 里还有出错时的处理，比如存盘失败就把对话重置回会话文件里的样子，和第 8 章 `Prompt` 的做法一样，不贴了。
+进会话文件是第 8 章的 `SessionManager.AppendMessage`。两次追加都拿着 `AgentSession` 上的一把锁 `saveMu` 做。第 8 章存盘的监听器 `save` 每追加一条消息，也先拿这把锁；所以就算一次运行恰好在这时开始，它的第一条消息也只能等这条存完再存，文件里的顺序和对话里的一样。`RunBash` 里还有出错时的处理，比如存盘失败就把对话重置回会话文件里的样子，和第 8 章 `Prompt` 的做法一样，不贴了。
 
 ### 第 7 步：扩展是一个函数（`harness/extension.go`）
 
@@ -554,7 +571,7 @@ type registered struct {
 }
 ```
 
-前两个是工具和命令，对应 `RegisterTool` 和 `RegisterCommand`。后四个是处理器（handler），对应 `OnToolCall`、`OnToolResult`、`OnContext`、`OnEvent`：前三种分别在工具执行前、工具执行后、请求模型前被调用，最后一种收到每个事件。处理器拿到的 `ExtensionContext` 有三个字段：`UI` 是通知你的办法，`HasUI` 说有没有人在看，`Cwd` 是工作目录。
+字段的类型 `[]func(...) ...` 是函数的切片：Go 里函数和别的值一样，能放进切片，一个元素就是一个登记下来的函数。前两个是工具和命令，对应 `RegisterTool` 和 `RegisterCommand`。后四个是处理器（handler），对应 `OnToolCall`、`OnToolResult`、`OnContext`、`OnEvent`：前三种分别在工具执行前、工具执行后、请求模型前被调用，最后一种收到每个事件。处理器拿到的 `ExtensionContext` 有三个字段：`UI` 是通知你的办法，`HasUI` 说有没有人在看，`Cwd` 是工作目录。
 
 `extensions/hello/hello.go` 用了前两种：
 
@@ -797,7 +814,7 @@ grep -n "cfg\.ConvertToLLM\|cfg\.TransformContext\|cfg\.BeforeToolCall\|cfg\.Aft
 
 Go 的标准库有一个 `plugin` 包，能在运行时打开一个编译好的 `.so` 文件。可它要求插件和主程序用完全相同的 Go 版本、完全相同版本的依赖来编译，差一点就加载失败，还不支持 Windows。实际项目很少用它。
 
-Go 程序要在运行时接入外部代码，通常走另一条路：把外部代码跑成一个子进程，两边通过标准输入输出，按约定的协议交换消息。外部代码用什么语言写都行，崩了也带不走主程序。接别人写好的工具的协议 MCP 就是这么做的，放在终章讲。
+Go 程序要在运行时接入外部代码，通常走另一条路：把外部代码跑成一个子进程，两边通过标准输入输出，按约定的协议交换消息。外部代码用什么语言写都行，崩了也带不走主程序。接别人写好的工具的协议 MCP，它的标准输入输出（stdio）传输就是这么做的，放在终章讲。
 
 这一章教的是钩子这个接口面：循环在哪些时刻问、问什么、答案怎么用。扩展是编译进来的，还是从子进程接进来的，都要经过同样的口子。
 
@@ -816,7 +833,7 @@ Go 程序要在运行时接入外部代码，通常走另一条路：把外部�
 
 钩子照的是 pi 的 [`packages/agent/src/types.ts`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/types.ts) 和 [`agent-loop.ts`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts)，扩展照的是 coding-agent 的 [`src/core/extensions/types.ts`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/extensions/types.ts) 和 [`runner.ts`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/extensions/runner.ts)。下面每一条都对着 `v1.7.0` 的源码。
 
-**四个钩子同名，调用的时刻一样。** pi 的 `streamAssistantResponse` 每次请求前[先调 `transformContext`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts#L399)，[再调 `convertToLlm`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts#L404)。注释给两个钩子的分工和我们一样：`transformContext` 在消息这一层做[裁剪旧消息、注入外部上下文](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/types.ts#L227)，`convertToLlm` 把每条消息[变成模型认识的消息，变不了的过滤掉](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/types.ts#L198)。两个钩子的注释都写着[不许抛错](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/types.ts#L203)，所以我们的循环也不接住这两个钩子的 panic。
+**四个钩子同名，调用的时刻一样。** pi 的 `streamAssistantResponse` 每次请求前[先调 `transformContext`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts#L399)，[再调 `convertToLlm`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts#L404)。注释给两个钩子的分工和我们一样：`transformContext` 在消息这一层做[裁剪旧消息、注入外部上下文](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/types.ts#L227)，`convertToLlm` 把每条消息[变成模型认识的消息，变不了的过滤掉](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/types.ts#L198)。两个钩子的注释都写着不许抛错（[`convertToLlm`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/types.ts#L203)、[`transformContext`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/types.ts#L231)），所以我们的循环也不接住这两个钩子的 panic。
 
 **没配 `convertToLlm` 时只留模型认识的消息。** pi 循环的配置里 [`convertToLlm` 是必填的](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/types.ts#L222)，默认值在 `Agent` 上：[没给就用 `defaultConvertToLlm`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent.ts#L242)，它[只留下角色是 `system`、`user`、`assistant`、`toolResult` 的消息](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent.ts#L39)，其余丢掉，和我们的 `keepModelMessages` 一样。pi 多一种 `system` 消息，我们的系统提示词不在对话里。
 
@@ -838,7 +855,7 @@ Go 程序要在运行时接入外部代码，通常走另一条路：把外部�
 
 **同名不报错。** pi 的扩展注册了同名工具，[先注册的那个算数](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/extensions/runner.ts#L641)，而扩展的工具[会盖掉同名的内置工具](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3694)。同名命令[都保留，按加载顺序加上数字后缀](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/extensions.md#L1741)，比如 `/review:1` 和 `/review:2`。pi 的 `registerTool` [启动以后也能调](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/extensions.md#L1586)，新工具当场生效；我们的注册在工厂函数返回后就冻结了。
 
-**命令同样在 `prompt` 里先被截下。** pi 的 `AgentSession.prompt` 遇到以 `/` 开头的文字，[先试着当扩展命令执行](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2186)，执行了就返回，不发给模型。注释说[命令自己管和模型的交互](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2185)，想让模型接着干，命令自己去发消息。[`_tryExecuteExtensionCommand`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2283) 也是取第一个空格之前当命令名，找不到命令就当作普通的提示词。
+**命令同样在 `prompt` 里先被截下。** pi 的 `AgentSession.prompt` 遇到以 `/` 开头的文字，[先试着当扩展命令执行](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2186)，执行了就返回，不发给模型。注释说[命令自己管和模型的交互](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2185)，想让模型接着干，命令自己去发消息。[`_tryExecuteExtensionCommand`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2283) 也是取第一个空格之前当命令名，找不到命令就当作普通的提示词。有一处不同：pi 的注释写明命令[在运行中也立即执行](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2184)；我们的交互模式在运行中，除了空行、`!` 命令、`/quit`、`/tree` 和 `/branch`，每一行都当插话，`/hello 铁头` 也会作为一句话送给模型，命令只在空闲时运行。
 
 **pi 在运行时加载扩展。** pi 的扩展加载器[用 jiti 加载 TypeScript 模块](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/extensions/loader.ts#L2)，[导入模块、取默认导出的工厂函数](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/extensions/loader.ts#L609)。扩展从这些地方找：[项目里的 `.pi/extensions/`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/extensions/loader.ts#L877)、[全局的 `~/.pi/agent/extensions/`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/extensions/loader.ts#L881)、再加上配置里写明的路径。pi 选择了运行时加载，理由是文档里的一句：[扩展经 jiti 加载，TypeScript 不用编译就能用](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/extensions.md#L211)；放在自动发现的目录里的扩展，还能[用 `/reload` 热加载](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/extensions.md#L9)。Go 没有对等的办法，见旁白 1。
 
