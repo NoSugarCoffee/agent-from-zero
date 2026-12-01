@@ -100,17 +100,19 @@ def chapter_span(kind: str) -> str:
 
 legend_y = band_y + 62
 kinds = {state(b) for layer in data["layers"] for b in layer["blocks"]}
-legend = [(kind, text) for kind, text in [
-    ("written", lambda: f"写好了（{chapter_span('written')}）"),
-    ("todo", lambda: f"还没写（{chapter_span('todo')}）"),
-    ("told", lambda: "终章只讲不写"),
-] if kind in kinds]
+legend = []
+if "written" in kinds:
+    legend.append(("written", f"写好了（{chapter_span('written')}）"))
+if "todo" in kinds:
+    legend.append(("todo", f"还没写（{chapter_span('todo')}）"))
+if "told" in kinds:
+    legend.append(("told", "终章只讲不写"))
 for i, (kind, text) in enumerate(legend):
     x = FRAME_X + i * 330
     if kind == "told":
         dotted_box(x, legend_y, 46, 24)
     else:
         sheet.box(x, legend_y, 46, 24, kind="wash" if kind == "written" else "todo")
-    sheet.label(x + 58, legend_y + 18, text(), size=14, tone="ink" if kind == "written" else "grey")
+    sheet.label(x + 58, legend_y + 18, text, size=14, tone="ink" if kind == "written" else "grey")
 
 sheet.save("chapters/00-map/diagram/map.svg")

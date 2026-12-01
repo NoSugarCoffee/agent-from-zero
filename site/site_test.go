@@ -395,6 +395,37 @@ func TestUnwrittenBlockHasNoLink(t *testing.T) {
 	}
 }
 
+// With every chapter written, the real data plans nothing; this adds one planned chapter, and one
+// whose directory already exists, to keep checking how a planned chapter is shown.
+func TestPlannedChapterIsPlainText(t *testing.T) {
+	siteMap, chapters := loadRealMap(t)
+	planned := siteMap
+	planned.Planned = []PlannedChapter{{Label: "第 13 章", Title: "技能与提示词模板"}, {Label: "第 15 章", Title: "计划中的一章"}}
+	out := t.TempDir()
+	last := len(chapters) - 1
+	chapterPath, homePath := filepath.Join(out, "chapter.html"), filepath.Join(out, "home.html")
+	if err := writePage(chapterPath, chapterTemplate, newChapterPage(planned, chapters, last)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePage(homePath, homeTemplate, newHomePage(planned, chapters, map[string]string{}, "")); err != nil {
+		t.Fatal(err)
+	}
+	const shown = `<li class="todo"><span class="no">第 15 章</span>`
+	chapter := readFile(t, chapterPath)
+	sidebar := between(t, chapter, `<nav class="chapters-nav"`, `</nav>`)
+	if !strings.Contains(sidebar, shown+"计划中的一章</li>") || strings.Count(sidebar, `class="todo"`) != 1 {
+		t.Errorf("sidebar must list only the unwritten planned chapter, as plain text:\n%s", sidebar)
+	}
+	pager := between(t, chapter, `<nav class="pager"`, `</nav>`)
+	if !strings.Contains(pager, "下一章还没写") || !strings.Contains(pager, "第 15 章 计划中的一章") || strings.Contains(pager, `rel="next"`) {
+		t.Errorf("the last written chapter's pager must name the planned chapter without a link:\n%s", pager)
+	}
+	list := between(t, scriptElement.ReplaceAllString(readFile(t, homePath), ""), `<ol class="chapters">`, `</ol>`)
+	if !strings.Contains(list, shown+`<span class="title">计划中的一章</span></li>`) || strings.Count(list, `class="todo"`) != 1 {
+		t.Errorf("homepage chapter list must show only the unwritten planned chapter, without a link:\n%s", list)
+	}
+}
+
 func TestMapEntriesPointAtKnownChapters(t *testing.T) {
 	siteMap, chapters := loadRealMap(t)
 	exists := map[string]bool{}

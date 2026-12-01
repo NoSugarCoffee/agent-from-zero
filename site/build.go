@@ -408,13 +408,11 @@ func newHomePage(siteMap Map, chapters []Chapter, openers map[string]string, des
 			entry := siteMap.Entries[block.Key]
 			// A told block links to the chapter that describes it, but keeps its dotted outline.
 			view := homeBlock{Name: block.Name, Mark: block.Mark, Key: block.Key, Class: "written", Href: page.Data.Cards[block.Key].Href}
-			switch {
-			case written[block.Key]:
-				// stays "written"
-			case entry.Told:
-				view.Class = "todo told"
-			default:
+			if !written[block.Key] {
 				view.Class = "todo"
+				if entry.Told {
+					view.Class = "todo told"
+				}
 			}
 			if block.Key == shown {
 				view.Class += " on"

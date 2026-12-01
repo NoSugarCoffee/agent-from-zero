@@ -34,7 +34,6 @@
 - [第 8 章 会话文件：存下来，接着聊，换条路走](chapters/08-sessions/)：每条消息结束时往会话文件里追加一行，`afz -c` 接着上次的对话聊，`/branch` 从较早的一条记录换一条路走。
 - [第 9 章 钩子与扩展：不改循环，加工具、拦调用](chapters/09-extensions/)：循环上开四个钩子，harness 用它们加自己的消息，扩展用它们加工具、拦下对 `.env` 的写入，不改一行核心代码。
 - [第 10 章 执行环境与权限：工具碰得到什么，执行前问不问](chapters/10-sandbox/)：工具都经过一个执行环境，本机目录版让文件工具出不了工作目录，容器版把文件和命令都放进 Docker 容器；危险的命令执行之前先问你。
-
 - [第 11 章 上下文压缩：对话装不下的时候](chapters/11-compaction/)：估算对话有多满，快满时把较早的对话交给模型写成一份摘要，以后的请求用摘要代替那一段；会话文件里多一条压缩记录，原来的记录一条不删；交互模式里 `/compact` 随时压缩。
 - [第 12 章 出错与重试：哪些错误值得再试一次](chapters/12-retry/)：限流和服务端出错，等一会儿再试，一次比一次等得久，等待中按 Ctrl+C 马上停；额度用完不试；上下文溢出先压缩一次再试；撞上输出上限的回答，里面的工具调用一个都不执行。
 - [第 13 章 技能与提示词模板：用到时再读进来](chapters/13-skills/)：系统提示词里只放每个技能的名字、描述和路径，模型用得上再自己读正文，`/skill:名字` 直接展开；常敲的一段话写成提示词模板，`/名字 参数` 在发出之前展开。
@@ -175,12 +174,12 @@ go run ./cmd/afz
 | 执行环境 | execution environment | `env.ExecutionEnv` | 第 10 章 | 工具读写文件和执行命令都经过的接口；本机目录版是 `env.Local`，容器版是 `env.Docker` |
 | 权限确认 | permission prompt | `harness.UI.Confirm`、`extensions/permissiongate` | 第 10 章 | 危险的命令执行之前问你一句是或否，没有界面时直接拦下 |
 | 压缩 | compaction | `AgentSession.Compact`、`/compact` | 第 11 章 | 对话快满窗口时，把较早的对话换成一份摘要；会话文件里多一条压缩记录，原来的记录不删 |
-| 切分点 | cut point | `harness.FindCutPoint` | 第 11 章 | 压缩时从哪条记录起原样保留；只落在用户消息上，一轮对话不会被切开 |
+| 切分点 | — | `harness.FindCutPoint` | 第 11 章 | 压缩时从哪条记录起原样保留；只落在用户消息上，一轮对话不会被切开 |
 | 摘要 | summary | `harness.Summarize`、`CompactionSummaryMessage` | 第 11 章 | 模型把切分点之前的对话写成的一段文字，以后的请求用它代替那一段 |
 | 退避 | backoff | `harness.RetrySettings` | 第 12 章 | 重试之前先等一会儿，每次等的时间是上一次的两倍：2 秒、4 秒、8 秒 |
 | 溢出 | context overflow | `ai.IsContextOverflow` | 第 12 章 | 请求比上下文窗口还大，接口拒绝了它；会话先压缩一次再试 |
 | 技能 | skill | `harness.LoadSkills`、`/skill:` | 第 13 章 | 写在 `SKILL.md` 里的一套做法；系统提示词里只放名字、描述和路径，用到时再读正文 |
-| 提示词模板 | prompt template | `harness.LoadPromptTemplates`、`ExpandTemplate` | 第 13 章 | 写成文件的一段常用的话，`/名字 参数` 在发出之前把它展开成一条普通消息 |
+| 提示词模板 | — | `harness.LoadPromptTemplates`、`ExpandTemplate` | 第 13 章 | 写成文件的一段常用的话，`/名字 参数` 在发出之前把它展开成一条普通消息 |
 
 ## Go 和 TypeScript 对照
 
