@@ -57,7 +57,7 @@
 **Files:**
 - Create: `chapters/11-compaction/`（从 `10-sandbox` 拷贝）
 - Create: `harness/compaction.go`、`harness/compaction_test.go`
-- Modify: `harness/session_manager.go`、`harness/session_manager_test.go`、`harness/messages.go`、`harness/messages_test.go`、`harness/agent_session.go`、`harness/agent_session_test.go`、`modes/interactive.go`、`modes/interactive_test.go`、`modes/json.go`、`modes/json_test.go`、`cmd/afz/main.go`、`cmd/afz/main_test.go`、`demo/main.go`，以及因为新字段要跟着改的测试
+- Modify: `agent/event.go`、`harness/session_manager.go`、`harness/session_manager_test.go`、`harness/messages.go`、`harness/messages_test.go`、`harness/agent_session.go`、`harness/agent_session_test.go`、`modes/interactive.go`、`modes/interactive_test.go`、`modes/json.go`、`modes/json_test.go`、`cmd/afz/main.go`、`cmd/afz/main_test.go`、`demo/main.go`，以及因为新字段要跟着改的测试
 
 **Interfaces:**
 
@@ -155,7 +155,7 @@ type CompactionResult struct{ TokensBefore, TokensAfter int }
 
   - 压缩成功：写压缩记录，`Agent` 的对话换成新的 `BuildContext()`，给订阅者发 `compaction_end`。失败：什么都不写，对话不变，返回错误。
   - 自动压缩：`Prompt` 和 `Continue` 开始运行之前，`ContextWindow > 0` 且 `EstimateContextTokens(对话) > ContextWindow - ReserveTokens` 时先压缩一次（`reason` 为 `threshold`）。自动压缩失败不挡住这次运行：通过 UI 报 `auto-compaction failed: <原因>`，照常运行。pi 还会在一次运行的两轮之间检查，这一章不做，README 写明。
-  - 这些事件由 `harness` 自己的事件类型 `CompactionEndEvent` 表示，实现 `agent.AgentEvent`（`Type()` 返回 `compaction_end`），通过 `Subscribe` 送给订阅者。
+  - 这些事件由 `harness` 自己的事件类型 `CompactionEndEvent` 表示，实现 `agent.AgentEvent`（`Type()` 返回 `compaction_end`），通过 `Subscribe` 送给订阅者。为此第 11 章的 `agent/event.go` 里 `AgentEvent` 改成只有一个导出方法 `Type()` 的接口，上层包可以加自己的事件，道理和第 1 章的 `Message` 只有导出的 `Role()` 一样。
 - 交互模式：`/compact [说明]` 空闲时调用 `Compact`，成功打印 `(已压缩：1234 → 321 tokens)`，`ErrNothingToCompact` 打印 `(对话还很短，没有可压缩的)`，其他错误打印 `[出错] ` 加原因；运行中打印 `(运行中不能用这条命令)`。压缩过程中按 Ctrl+C 中断它。收到 `compaction_end` 且 `reason` 不是 `manual` 时打印 `(上下文快满了，已自动压缩：1234 → 321 tokens)`。
 - JSON 模式：`compaction_end` 照线上格式写一行；`CompactionSummaryMessage` 的 `MarshalJSON` 照线上格式。
 - `cmd/afz`：读 `AFZ_CONTEXT_WINDOW`，规则见 Global Constraints；其余两项用默认值。
