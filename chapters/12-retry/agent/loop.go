@@ -280,8 +280,9 @@ func executeToolCalls(ctx context.Context, tools []Tool, calls []ai.ToolCall, cf
 }
 
 // refuseToolCalls answers every call of a message the output limit cut off with an error result,
-// without running any. The last call's arguments may be cut mid-way and still parse, as JSON whose
-// string ends early: a write would then save half a file. The model sees why and sends them again.
+// without running any. Here a cut JSON object fails validation, but a client that repairs partial JSON
+// (pi's does) would hand a write half a file, and the calls before the cut were planned together with it.
+// The model sees why and sends them all again.
 func refuseToolCalls(calls []ai.ToolCall, emit EventSink) []ai.ToolResultMessage {
 	results := make([]ai.ToolResultMessage, len(calls))
 	for _, call := range calls {

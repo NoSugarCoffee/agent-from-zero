@@ -360,6 +360,9 @@ func (s *AgentSession) Continue(ctx context.Context) error {
 	return s.finishRun(s.agent.Continue(ctx))
 }
 
+// errSessionMoved is returned by compact when the session changed while the summary was written.
+var errSessionMoved = errors.New("harness: the session moved on while the summary was written; nothing was compacted, try again")
+
 // Compact summarizes everything before the cut point and records it. It returns agent.ErrBusy
 // while a run is active, ErrNothingToCompact when the cut point finds nothing to summarize and
 // ErrCompactionNotSmaller when the summary would not make the context smaller.
@@ -385,8 +388,10 @@ func (s *AgentSession) compactIfFull(ctx context.Context) error {
 	case err == nil:
 	case ctx.Err() != nil:
 		return fmt.Errorf("harness: stopped during automatic compaction; the message was not sent: %w", ctx.Err())
-	// Neither is no failure: the window is small for what there is, and the run may still fit.
-	case !errors.Is(err, ErrNothingToCompact) && !errors.Is(err, ErrCompactionNotSmaller):
+	// None of these is a failure: the window is small for what there is, or another caller
+	// started a run while the summary was written, and the run may still fit.
+	case !errors.Is(err, ErrNothingToCompact) && !errors.Is(err, ErrCompactionNotSmaller) &&
+		!errors.Is(err, errSessionMoved) && !errors.Is(err, agent.ErrBusy):
 		// An event, not a UI notice: print and JSON mode bind no UI, and binding one
 		// would tell the extensions that a person is there to ask.
 		s.emit(CompactionFailedEvent{Error: err.Error()})
@@ -421,7 +426,7 @@ func (s *AgentSession) compact(ctx context.Context, instructions string, reason 
 	}
 	if s.session.LeafID() != plan.leafID {
 		s.saveMu.Unlock()
-		return CompactionResult{}, errors.New("harness: the session moved on while the summary was written; nothing was compacted, try again")
+		return CompactionResult{}, errSessionMoved
 	}
 	if _, err := s.session.AppendCompaction(Compaction{Summary: summary, FirstKeptEntryID: plan.firstKeptID, TokensBefore: plan.tokensBefore}); err != nil {
 		s.saveMu.Unlock()

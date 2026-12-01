@@ -21,7 +21,10 @@ func RunPrint(ctx context.Context, s *harness.AgentSession, prompt string, out, 
 		// A line on stderr that cannot be written is not worth failing the answer for.
 		switch e := e.(type) {
 		case harness.CompactionEndEvent:
-			fmt.Fprintf(errOut, "auto-compaction: %d → %d tokens\n", e.TokensBefore, e.TokensAfter)
+			// A manual compaction is its caller's own request, so it is not reported as automatic.
+			if e.Reason != harness.CompactionManual {
+				fmt.Fprintf(errOut, "auto-compaction: %d → %d tokens\n", e.TokensBefore, e.TokensAfter)
+			}
 		case harness.CompactionFailedEvent:
 			fmt.Fprintln(errOut, "auto-compaction failed: "+e.Error)
 		}

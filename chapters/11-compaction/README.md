@@ -726,11 +726,11 @@ func (CompactionEndEvent) Type() string { return "compaction_end" }
 	}
 	if s.session.LeafID() != plan.leafID {
 		s.saveMu.Unlock()
-		return CompactionResult{}, errors.New("harness: the session moved on while the summary was written; nothing was compacted, try again")
+		return CompactionResult{}, errSessionMoved
 	}
 ```
 
-这一段在 `saveMu` 里，就是第 9 章保证文件写入顺序的那把锁。等摘要的时候有运行开始了，或者叶子挪了（别的调用往会话里存了消息），摘要描述的就不是现在这条路了，不写。都没变，就 `AppendCompaction`，再用 `SetMessages` 把 `Agent` 的对话换成新的 `BuildContext()`，最后 `emit` 一个 `compaction_end`，带着前面估好的 `TokensBefore` 和 `TokensAfter`。
+`errSessionMoved` 是同一个文件里的一个错误变量，文字是「the session moved on while the summary was written; nothing was compacted, try again」，单独命名是为了让自动压缩认得它。这一段在 `saveMu` 里，就是第 9 章保证文件写入顺序的那把锁。等摘要的时候有运行开始了，或者叶子挪了（别的调用往会话里存了消息），摘要描述的就不是现在这条路了，不写。都没变，就 `AppendCompaction`，再用 `SetMessages` 把 `Agent` 的对话换成新的 `BuildContext()`，最后 `emit` 一个 `compaction_end`，带着前面估好的 `TokensBefore` 和 `TokensAfter`。
 
 这两个数都来自 `harness/compaction.go` 的 `estimatePathContext`，试验 5 拆过它：
 
@@ -774,8 +774,10 @@ func (CompactionEndEvent) Type() string { return "compaction_end" }
 	case err == nil:
 	case ctx.Err() != nil:
 		return fmt.Errorf("harness: stopped during automatic compaction; the message was not sent: %w", ctx.Err())
-	// Neither is no failure: the window is small for what there is, and the run may still fit.
-	case !errors.Is(err, ErrNothingToCompact) && !errors.Is(err, ErrCompactionNotSmaller):
+	// None of these is a failure: the window is small for what there is, or another caller
+	// started a run while the summary was written, and the run may still fit.
+	case !errors.Is(err, ErrNothingToCompact) && !errors.Is(err, ErrCompactionNotSmaller) &&
+		!errors.Is(err, errSessionMoved) && !errors.Is(err, agent.ErrBusy):
 		// An event, not a UI notice: print and JSON mode bind no UI, and binding one
 		// would tell the extensions that a person is there to ask.
 		s.emit(CompactionFailedEvent{Error: err.Error()})
@@ -783,7 +785,7 @@ func (CompactionEndEvent) Type() string { return "compaction_end" }
 	return nil
 ```
 
-你按了 Ctrl+C，`ctx` 被取消，返回错误，`Prompt` 就不发这句话，试验 7 的最后一次。别的失败只发一个 `compaction_failed`，返回 nil，运行照常，试验 6。没有可压缩的、压缩了也不会变小的，都不算失败，连事件也不发：注释说，窗口对现有的对话来说小了，这次运行也许照样装得下。注释说了为什么失败走事件，而不是第 9 章的 `UI.Notify`：print 和 JSON 模式不绑定界面，为了通知而绑一个，第 10 章的 `permissiongate` 会以为有人可问。
+你按了 Ctrl+C，`ctx` 被取消，返回错误，`Prompt` 就不发这句话，试验 7 的最后一次。别的失败只发一个 `compaction_failed`，返回 nil，运行照常，试验 6。没有可压缩的、压缩了也不会变小的，还有写摘要时别的调用开始了运行（`ErrBusy`）或把叶子挪了（`errSessionMoved`），都不算失败，连事件也不发：注释说，窗口对现有的对话来说小了，或者别的调用抢先开了运行，这次运行也许照样装得下。注释说了为什么失败走事件，而不是第 9 章的 `UI.Notify`：print 和 JSON 模式不绑定界面，为了通知而绑一个，第 10 章的 `permissiongate` 会以为有人可问。
 
 压缩了也压不到阈值以下的情况，`CreateAgentSession` 在创建会话时就挡掉了：
 
