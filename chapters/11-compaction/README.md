@@ -156,7 +156,7 @@ Compact：458 → 408 tokens。会话文件新增的一行：
 
 切在了记录 7，那条工具结果。摘要后面紧跟着 `toolResult`，可调用它的那条 `[read {"path":"b.txt"}]` 被摘要掉了。第 2 章把工具结果翻译成 OpenAI 的 `role` 为 `tool` 的消息，靠 `tool_call_id` 对上前面助手消息里的 `tool_calls`；现在前面没有这个调用，接口会拒绝这个请求。第 5 章和第 8 章碰到过反过来的情况，有调用没结果，同样被拒。
 
-![桌上一排纸条：\[read\] 和 toolResult 用回形针别在一起，后面是 assistant；铁头举着剪刀站在空隙里，红色虚线标着要剪的地方，右边是 user 和 assistant](illustration/02-cut-before-user.png)
+![桌上一排纸条：\[read\] 和 toolResult 用回形针别在一起，后面是 assistant；铁头侧身站在 assistant 后面，把张开的剪刀伸到红色虚线上，右边是 user 和 assistant](illustration/02-cut-before-user.png)
 
 假模型不检查这条规则，所以 demo 照样跑完了，这正是它危险的地方：离线测试看不出来，接上真模型，压缩后的每一次请求都会失败。测试会抓住它：
 

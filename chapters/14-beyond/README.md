@@ -87,7 +87,7 @@ afz --no-session -p "Task: 找出所有调用 Validate 的地方" --mode json
 
 `--no-session` 让它不读也不写会话文件，对话从空白开始。`--mode json` 是[第 7 章](../07-modes/)的 JSON 事件流，一行一个事件。父进程一行一行读它的标准输出，只看 `message_end`：最后一条助手消息的文字就是结论；每条助手消息带着的 `usage` 加起来，就是子 agent 花掉的 token。
 
-![右边一间被拆掉前墙的小棚子门上写着 subagent，里面堆满纸箱和文件，墙上钉着 Task: 的卡片，一个无脸小人坐在中间读纸；一根缆绳从棚顶拉到左边，挂在上面的篮子带着标着 message_end 的纸条沿红箭头送过来，铁头在空荡荡的小桌旁摇着绞盘](illustration/02-only-the-note-comes-back.png)
+![右边一间被拆掉前墙的小棚子门上写着 subagent，里面堆满纸箱和文件，墙上钉着 Task: 的卡片，一个无脸小人坐在中间读纸；一根缆绳从棚顶拉到左边，挂在上面的篮子带着标着 message_end 的纸条沿红箭头送过来，铁头在空荡荡的小桌旁一手摇着绞盘，一手伸向篮子](illustration/02-only-the-note-comes-back.png)
 
 把这些包成一个工具，名字叫 `subagent`，参数是任务的文字，用第 9 章的 `RegisterTool` 注册。它的 `Execute` 起进程、读到进程退出、返回结论。第 3 章说过 `Execute` 必须理会 `ctx`：用户按 Ctrl+C 时，`ctx` 被取消，这里要把子进程杀掉。几件事要同时做，就同时起几个进程，每个 goroutine 读一个。
 
