@@ -700,6 +700,8 @@ done
 
 `call_def` 插在 `call_abc` 的两截参数中间，两个调用照样各拼各的。后两截带着 `"index":0`，`calls` 表里查到第 0 块，就接在 `call_abc` 后面。要是换一种更省事的写法，手上一次只开一个调用，`index` 一变就把它收尾，这里就会拼出三个调用：`call_abc` 只有半截参数 `{"path":`，后两截成了一个没有编号、没有名字的第三个调用，第 4 章的循环会拿着它去执行工具。所以收尾要等 `finish_reason`。真接口会不会这样交错着发，我们没有验证过；代码只认 `index`，两种来法都拼得对。`ai/openai_test.go` 里的 `TestOpenAIInterleavedToolCalls` 把这种情况固定了下来。改回去。
 
+![五个分片按 0、0、1、0、0 的 index 到达，第 4、5 个分片按 index 接回 call_abc，拼成两个完整的调用，铁头指着 call_abc](diagram/interleaved.svg)
+
 ### 旁白 2：为什么不用 bufio.Scanner
 
 Go 里按行读，最常见的是 `bufio.Scanner`。它有个上限：默认一行最多 64KB，超过就报错停下。而一个分片可以很长，比如模型一口气把一整个文件的内容写进工具参数里。所以 `readSSE` 用的是 `bufio.Reader` 的 `ReadString`，它没有这个上限。代码里那行注释说的就是这件事，测试 `line_longer_than_the_Scanner_limit` 喂了一行 20 万个字符进去。

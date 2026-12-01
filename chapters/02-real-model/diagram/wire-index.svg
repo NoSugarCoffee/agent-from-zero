@@ -15,20 +15,29 @@
   <path d="M 474.2 165.8 C 474.9 205.1, 473.4 244.4, 474.8 283.7" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
   <path d="M 474.0 284.4 C 471.4 284.0, 468.8 284.0, 466.1 284.0" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
   <path d="M 710.2 165.3 C 707.7 165.8, 705.2 165.2, 702.7 165.5" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M 702.7 166.3 C 702.8 216.1, 700.9 265.8, 702.0 315.6" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M 701.3 316.0 C 704.3 316.2, 707.3 316.0, 710.3 316.0" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M 480.1 224.4 C 552.3 228.0, 624.3 234.9, 696.4 240.9" fill="none" stroke="#ce382e" stroke-width="2.2" stroke-linecap="round"/>
-  <path d="M 696.7 240.8 C 693.2 242.5, 689.7 244.0, 686.1 245.4" fill="none" stroke="#ce382e" stroke-width="2.2" stroke-linecap="round"/>
-  <path d="M 696.4 240.9 C 692.7 240.0, 689.5 238.4, 686.4 236.5" fill="none" stroke="#ce382e" stroke-width="2.2" stroke-linecap="round"/>
-  <path d="M 466.6 426.2 C 468.9 426.5, 471.3 426.7, 473.6 426.5" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M 474.8 426.0 C 474.5 433.2, 474.7 440.4, 473.9 447.7" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M 474.1 447.5 C 471.4 448.1, 468.8 447.6, 466.2 448.3" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M 709.6 426.0 C 707.0 426.3, 704.4 426.4, 701.8 426.6" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M 701.7 425.8 C 701.1 454.4, 701.4 483.0, 701.9 511.6" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M 701.4 512.7 C 704.0 512.0, 706.7 512.3, 709.3 512.2" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M 479.4 437.3 C 551.9 446.3, 624.1 457.8, 696.3 469.2" fill="none" stroke="#1a1a1a" stroke-width="1.4" stroke-linecap="round"/>
-  <path d="M 695.3 468.5 C 691.9 469.8, 688.7 471.6, 685.2 472.5" fill="none" stroke="#1a1a1a" stroke-width="1.4" stroke-linecap="round"/>
-  <path d="M 695.5 468.4 C 692.5 466.8, 690.0 464.5, 687.1 462.6" fill="none" stroke="#1a1a1a" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M 702.3 166.7 C 702.4 205.6, 701.8 244.5, 702.6 283.4" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M 701.7 283.4 C 704.4 283.5, 707.0 283.5, 709.7 283.4" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M 480.1 225.4 C 552.1 225.3, 624.1 225.8, 696.0 224.6" fill="none" stroke="#ce382e" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M 695.7 225.8 C 692.2 227.0, 688.8 228.6, 685.2 229.6" fill="none" stroke="#ce382e" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M 695.6 225.7 C 692.3 223.7, 688.6 222.6, 685.5 220.3" fill="none" stroke="#ce382e" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M 465.3 423.4 C 468.2 424.1, 471.1 424.0, 474.0 424.6" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M 473.2 424.7 C 474.1 431.8, 473.6 438.8, 474.5 445.8" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M 474.4 445.3 C 471.6 446.3, 468.8 446.4, 466.0 446.7" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M 710.5 424.6 C 707.8 424.9, 705.0 423.9, 702.3 423.8" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M 702.6 424.0 C 703.2 441.9, 701.2 459.8, 701.7 477.7" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M 702.4 478.1 C 705.1 478.1, 707.9 477.5, 710.6 477.4" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M 480.7 434.4 C 552.5 438.0, 624.0 444.6, 695.6 450.7" fill="none" stroke="#1a1a1a" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M 696.1 451.1 C 692.8 452.3, 689.5 453.4, 686.2 454.5" fill="none" stroke="#1a1a1a" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M 695.5 451.6 C 692.5 449.6, 689.3 448.1, 686.5 446.0" fill="none" stroke="#1a1a1a" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M 465.2 487.3 C 468.0 486.7, 470.7 487.1, 473.5 487.3" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M 474.7 488.0 C 473.9 495.6, 474.6 503.1, 474.3 510.7" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M 474.6 510.7 C 471.6 510.9, 468.6 510.0, 465.6 510.4" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M 710.0 488.7 C 707.4 488.6, 704.8 488.0, 702.2 488.0" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M 701.5 488.1 C 701.7 506.3, 700.8 524.5, 701.2 542.7" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M 702.3 541.7 C 704.7 541.6, 707.1 541.8, 709.5 542.2" fill="none" stroke="#b4b4b0" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M 480.5 498.3 C 552.3 504.2, 624.1 510.6, 696.0 514.7" fill="none" stroke="#1a1a1a" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M 695.7 514.4 C 692.6 516.0, 689.0 516.1, 685.9 518.0" fill="none" stroke="#1a1a1a" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M 696.0 515.2 C 692.9 513.0, 689.5 511.4, 686.1 509.6" fill="none" stroke="#1a1a1a" stroke-width="1.4" stroke-linecap="round"/>
   <text x="30" y="40" font-size="20" text-anchor="start" font-family="'Kaiti SC', 'STKaiti', 'KaiTi', 'Noto Serif SC', serif" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="700">同一个调用，文件里是 0，屏幕上是 1</tspan></text>
   <text x="30" y="64" font-size="13.5" text-anchor="start" font-family="'Kaiti SC', 'STKaiti', 'KaiTi', 'Noto Serif SC', serif" xml:space="preserve"><tspan fill="#6f6f6f" font-weight="400">试验 1：左边是 replay/toolcall.sse 每个 data: 行里带 delta 的那一段，右边是它在屏幕上打出的行（start 和 done 没画）</tspan></text>
   <text x="42" y="112" font-size="14" text-anchor="start" font-family="'Kaiti SC', 'STKaiti', 'KaiTi', 'Noto Serif SC', serif" xml:space="preserve"><tspan fill="#6f6f6f" font-weight="400">文件里的 &quot;index&quot;：第几个工具调用</tspan></text>
@@ -43,14 +52,16 @@
   <text x="720" y="246" font-size="13" text-anchor="start" font-family="'SF Mono', 'Menlo', 'Consolas', 'Kaiti SC', 'STKaiti', 'KaiTi', monospace" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="400">toolcall_delta  </tspan><tspan fill="#ce382e" font-weight="700">index=1</tspan><tspan fill="#1a1a1a" font-weight="400"> delta=&quot;\&quot;package&quot;</tspan></text>
   <text x="42" y="278" font-size="13" text-anchor="start" font-family="'SF Mono', 'Menlo', 'Consolas', 'Kaiti SC', 'STKaiti', 'KaiTi', monospace" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="400">{</tspan><tspan fill="#ce382e" font-weight="700">&quot;index&quot;:0</tspan><tspan fill="#1a1a1a" font-weight="400">,&quot;function&quot;:{&quot;arguments&quot;:&quot;.json\&quot;}&quot;}}</tspan></text>
   <text x="720" y="278" font-size="13" text-anchor="start" font-family="'SF Mono', 'Menlo', 'Consolas', 'Kaiti SC', 'STKaiti', 'KaiTi', monospace" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="400">toolcall_delta  </tspan><tspan fill="#ce382e" font-weight="700">index=1</tspan><tspan fill="#1a1a1a" font-weight="400"> delta=&quot;.json\&quot;}&quot;</tspan></text>
-  <text x="720" y="310" font-size="13" text-anchor="start" font-family="'SF Mono', 'Menlo', 'Consolas', 'Kaiti SC', 'STKaiti', 'KaiTi', monospace" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="400">toolcall_end    </tspan><tspan fill="#ce382e" font-weight="700">index=1</tspan><tspan fill="#1a1a1a" font-weight="400"> id=call_abc name=read arguments={&quot;path&quot;:&quot;package.json&quot;}</tspan></text>
-  <text x="42" y="442" font-size="13" text-anchor="start" font-family="'SF Mono', 'Menlo', 'Consolas', 'Kaiti SC', 'STKaiti', 'KaiTi', monospace" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="400">{</tspan><tspan fill="#1a1a1a" font-weight="700">&quot;index&quot;:1</tspan><tspan fill="#1a1a1a" font-weight="400">,&quot;id&quot;:&quot;call_def&quot;</tspan></text>
-  <text x="720" y="442" font-size="13" text-anchor="start" font-family="'SF Mono', 'Menlo', 'Consolas', 'Kaiti SC', 'STKaiti', 'KaiTi', monospace" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="400">toolcall_start  </tspan><tspan fill="#1a1a1a" font-weight="700">index=2</tspan></text>
-  <text x="720" y="474" font-size="13" text-anchor="start" font-family="'SF Mono', 'Menlo', 'Consolas', 'Kaiti SC', 'STKaiti', 'KaiTi', monospace" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="400">toolcall_delta  </tspan><tspan fill="#1a1a1a" font-weight="700">index=2</tspan><tspan fill="#1a1a1a" font-weight="400"> delta=&quot;{\&quot;path\&quot;:\&quot;go.mod\&quot;}&quot;</tspan></text>
-  <text x="720" y="506" font-size="13" text-anchor="start" font-family="'SF Mono', 'Menlo', 'Consolas', 'Kaiti SC', 'STKaiti', 'KaiTi', monospace" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="400">toolcall_end    </tspan><tspan fill="#1a1a1a" font-weight="700">index=2</tspan><tspan fill="#1a1a1a" font-weight="400"> id=call_def name=read arguments={&quot;path&quot;:&quot;go.mod&quot;}</tspan></text>
+  <text x="42" y="440" font-size="13" text-anchor="start" font-family="'SF Mono', 'Menlo', 'Consolas', 'Kaiti SC', 'STKaiti', 'KaiTi', monospace" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="400">{</tspan><tspan fill="#1a1a1a" font-weight="700">&quot;index&quot;:1</tspan><tspan fill="#1a1a1a" font-weight="400">,&quot;id&quot;:&quot;call_def&quot;</tspan></text>
+  <text x="720" y="440" font-size="13" text-anchor="start" font-family="'SF Mono', 'Menlo', 'Consolas', 'Kaiti SC', 'STKaiti', 'KaiTi', monospace" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="400">toolcall_start  </tspan><tspan fill="#1a1a1a" font-weight="700">index=2</tspan></text>
+  <text x="720" y="472" font-size="13" text-anchor="start" font-family="'SF Mono', 'Menlo', 'Consolas', 'Kaiti SC', 'STKaiti', 'KaiTi', monospace" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="400">toolcall_delta  </tspan><tspan fill="#1a1a1a" font-weight="700">index=2</tspan><tspan fill="#1a1a1a" font-weight="400"> delta=&quot;{\&quot;path\&quot;:\&quot;go.mod\&quot;}&quot;</tspan></text>
+  <text x="42" y="504" font-size="13" text-anchor="start" font-family="'SF Mono', 'Menlo', 'Consolas', 'Kaiti SC', 'STKaiti', 'KaiTi', monospace" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="400">&quot;delta&quot;:{},&quot;finish_reason&quot;:&quot;tool_calls&quot;</tspan></text>
+  <text x="720" y="504" font-size="13" text-anchor="start" font-family="'SF Mono', 'Menlo', 'Consolas', 'Kaiti SC', 'STKaiti', 'KaiTi', monospace" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="400">toolcall_end    </tspan><tspan fill="#ce382e" font-weight="700">index=1</tspan><tspan fill="#1a1a1a" font-weight="400"> id=call_abc name=read arguments={&quot;path&quot;:&quot;package.json&quot;}</tspan></text>
+  <text x="720" y="536" font-size="13" text-anchor="start" font-family="'SF Mono', 'Menlo', 'Consolas', 'Kaiti SC', 'STKaiti', 'KaiTi', monospace" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="400">toolcall_end    </tspan><tspan fill="#1a1a1a" font-weight="700">index=2</tspan><tspan fill="#1a1a1a" font-weight="400"> id=call_def name=read arguments={&quot;path&quot;:&quot;go.mod&quot;}</tspan></text>
   <text x="588.0" y="137.0" font-size="13.5" text-anchor="middle" font-family="'Kaiti SC', 'STKaiti', 'KaiTi', 'Noto Serif SC', serif" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="400">文字 → 第 0 块</tspan></text>
   <text x="588.0" y="217.0" font-size="13.5" text-anchor="middle" font-family="'Kaiti SC', 'STKaiti', 'KaiTi', 'Noto Serif SC', serif" xml:space="preserve"><tspan fill="#ce382e" font-weight="700">调用 0 → 第 1 块</tspan></text>
-  <text x="588.0" y="429.0" font-size="13.5" text-anchor="middle" font-family="'Kaiti SC', 'STKaiti', 'KaiTi', 'Noto Serif SC', serif" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="400">调用 1 → 第 2 块</tspan></text>
+  <text x="588.0" y="427.0" font-size="13.5" text-anchor="middle" font-family="'Kaiti SC', 'STKaiti', 'KaiTi', 'Noto Serif SC', serif" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="400">调用 1 → 第 2 块</tspan></text>
+  <text x="588.0" y="491.0" font-size="13.5" text-anchor="middle" font-family="'Kaiti SC', 'STKaiti', 'KaiTi', 'Noto Serif SC', serif" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="400">说完了 → 两块一起收尾</tspan></text>
   <text x="42" y="612" font-size="15" text-anchor="start" font-family="'Kaiti SC', 'STKaiti', 'KaiTi', 'Noto Serif SC', serif" xml:space="preserve"><tspan fill="#1a1a1a" font-weight="700">前面多了一块文字，第 0 个工具调用就排到了第 1 块。</tspan></text>
   <text x="42" y="644" font-size="13" text-anchor="start" font-family="'Kaiti SC', 'STKaiti', 'KaiTi', 'Noto Serif SC', serif" xml:space="preserve"><tspan fill="#6f6f6f" font-weight="400">翻译的一方要把文件里的 &quot;index&quot; 换算成屏幕上的 index；没有 tool_calls 的文字分片，自己占一块。</tspan></text>
 </svg>
