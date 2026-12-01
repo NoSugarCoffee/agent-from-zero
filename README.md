@@ -42,13 +42,14 @@
 
 **第三部分：Harness**
 
-下面八章和终章只列标题：
+- [第 6 章 最小 harness](chapters/06-harness/)：从工作目录往上找 `AGENTS.md`，拼出系统提示词，配上读、写、改文件和执行命令四个工具，包住第 5 章的 `Agent`；`afz -p` 问一句，打印回答，退出。
+- [第 7 章 两种界面：交互式终端与 JSON 事件流](chapters/07-modes/)：同一个会话接两种界面，一种把每个事件写成一行 JSON 给程序读，一种是边跑边显示、运行中能插话和喊停的交互式终端。
+- [第 8 章 会话文件：存下来，接着聊，换条路走](chapters/08-sessions/)：每条消息结束时往会话文件里追加一行，`afz -c` 接着上次的对话聊，`/branch` 从较早的一条记录换一条路走。
+- [第 9 章 钩子与扩展：不改循环，加工具、拦调用](chapters/09-extensions/)：循环上开四个钩子，harness 用它们加自己的消息，扩展用它们加工具、拦下对 `.env` 的写入，不改一行核心代码。
+- [第 10 章 执行环境与权限：工具碰得到什么，执行前问不问](chapters/10-sandbox/)：工具都经过一个执行环境，本机目录版让文件工具出不了工作目录，容器版把文件和命令都放进 Docker 容器；危险的命令执行之前先问你。
 
-- 第 6 章 最小 harness
-- 第 7 章 两种界面：交互式终端与 JSON 事件流
-- 第 8 章 会话持久化
-- 第 9 章 钩子与扩展
-- 第 10 章 执行环境与权限
+下面三章和终章还没写，只列标题：
+
 - 第 11 章 上下文压缩
 - 第 12 章 出错与重试
 - 第 13 章 技能与提示词模板
@@ -80,6 +81,7 @@ diff -r chapters/03-tools chapters/04-agent-loop
 
 - Go 1.23 或更新的版本。事件流用的是 Go 1.23 加入的迭代器函数 `iter.Seq`。
 - macOS 或 Linux。教程不支持 Windows。
+- Docker，只有第 10 章的容器版用到。没有 Docker 就跳过那一部分（第 10 章的试验 4 和 `afz --docker`），其余照样能跑；`make test` 里容器版的测试会跳过，并说明原因。
 
 仓库根目录有两条命令，各自遍历所有带代码的章节：
 
@@ -96,14 +98,12 @@ PI_REPO=/path/to/pi make check
 
 ## 接真实模型
 
-第 2 至 5 章的 demo 都能加 `--real` 接你自己的模型接口：
+先设好三个环境变量：
 
 ```
-cd chapters/02-real-model
 export AFZ_BASE_URL=https://api.openai.com/v1
 export AFZ_API_KEY=sk-...
 export AFZ_MODEL=gpt-4o-mini
-go run ./demo --real
 ```
 
 - `AFZ_BASE_URL`：接口地址，带 `/v1`。
@@ -112,7 +112,35 @@ go run ./demo --real
 
 少设了哪个，程序会报错，并告诉你要设什么。
 
-接口要兼容 OpenAI 的 Chat Completions 流式格式。这条路没有对着真实接口实测过：自动测试只用本机的回放服务器，回放的素材是按 OpenAI 公开文档的格式手写的。「OpenAI 兼容」是一族接口，各家在工具调用怎么分片、结束原因、用量、报错格式上都有出入。你接上以后要是看到奇怪的结果，先怀疑这里。
+第 2 至 5 章的 demo 都能加 `--real` 接你自己的模型接口：
+
+```
+cd chapters/02-real-model
+go run ./demo --real
+```
+
+第 6 章起，接真模型的是命令 `afz`，代码在每章的 `cmd/afz`：
+
+```
+cd chapters/10-sandbox
+go run ./cmd/afz
+```
+
+`afz` 把当前目录当工作目录，真模型拿着它的工具会真的在这里改文件、跑命令，先找一个不要紧的目录试。不带开关是交互模式，一行一句。到第 10 章为止的开关：
+
+- `-p "提示词"`：一次性输出，问一句，打印回答，退出（第 6 章）。
+- `--mode json`：和 `-p` 一起用，把每个事件写成一行 JSON（第 7 章）。
+- `-c`：接着当前目录最近的一次会话聊（第 8 章）。
+- `--session <文件>`：用指定的会话文件（第 8 章）。
+- `--no-session`：什么都不存（第 8 章）。
+- `--docker`：文件和命令都放进一个 Docker 容器，容器里只看得到当前目录，挂在 `/workspace`（第 10 章）。
+- `--docker-image <镜像>`：容器用的镜像，默认 `debian:bookworm-slim`；只能和 `--docker` 一起用（第 10 章）。
+- `--no-network`：不给容器网络；只能和 `--docker` 一起用（第 10 章）。
+- `--ask dangerous|all`：执行哪些命令之前先问你，默认 `dangerous` 只问危险的命令，`all` 每条都问；`-p` 模式没有人可问，要问的命令直接拦下（第 10 章）。
+
+每章的 `afz` 只认到这一章为止的开关，开关用错时退出码是 2，并打印用法。
+
+接口要兼容 OpenAI 的 Chat Completions 流式格式。`--real` 和 `afz` 这两条路都没有对着真实接口实测过：自动测试只用假模型和本机的回放服务器，回放的素材是按 OpenAI 公开文档的格式手写的。「OpenAI 兼容」是一族接口，各家在工具调用怎么分片、结束原因、用量、报错格式上都有出入。你接上以后要是看到奇怪的结果，先怀疑这里。
 
 不支持的情况：
 
@@ -124,23 +152,33 @@ go run ./demo --real
 
 代码里的名字沿用 pi 的词汇，写法按 Go 的习惯；事件名的字符串和 pi 完全一样。
 
-| 中文 | 英文 | 代码里 | 意思 |
-| --- | --- | --- | --- |
-| agent | agent | `RunAgentLoop`、`Agent` | 一个循环：把对话发给模型，执行模型要求的工具，把结果送回去，直到模型不再调用工具 |
-| harness | harness | 第 6 章起 | 包在循环外面、让它真正能用的那一层：系统提示词、内置工具、会话存盘、压缩、重试、权限、界面 |
-| 轮 | turn | `turn_start`、`turn_end` | 请求一次模型，加上执行它要的工具 |
-| 工具调用 | tool call | `ToolCall` | 模型在回答里写明要用哪个工具、参数是什么 |
-| 工具结果 | tool result | `ToolResultMessage` | 工具执行完交还给模型的消息；失败时 `IsError` 为真 |
-| 插话 | steer | `Steer` | 运行中插进来的一句话，这一轮的工具做完就进对话 |
-| 后续消息 | follow-up | `FollowUp` | 排着队的一句话，agent 本来要停下时才进对话 |
-| 流式事件 | stream event | `AssistantEvent` | 模型回答一小段一小段到达时，每到一段交出的一个事件 |
-| 结束原因 | stop reason | `StopReason` | 模型为什么停下：`stop`、`toolUse`、`length`、`error`、`aborted` |
-| 上下文 | context | `ai.Context`、`AgentContext` | 一次请求发给模型的全部内容：系统提示词、对话、工具声明 |
-| 会话 | session | 第 8 章 | 存在文件里、能恢复和分支的一段对话 |
-| 压缩 | compaction | 第 11 章 | 对话超出窗口时，用摘要代替旧消息 |
-| 系统提示词 | system prompt | `SystemPrompt` | 给模型定规矩的话，放在对话前面 |
-| 模型服务 | provider | 第 2 章 | 提供模型接口的厂商或网关 |
-| 假模型 | faux model | `ai.NewFaux` | 照台词回答、不联网的模型，测试和 demo 都用它 |
+| 中文 | 英文 | 代码里 | 第一次出现 | 意思 |
+| --- | --- | --- | --- | --- |
+| 流式事件 | stream event | `AssistantEvent` | 第 1 章 | 模型回答一小段一小段到达时，每到一段交出的一个事件 |
+| 工具调用 | tool call | `ToolCall` | 第 1 章 | 模型在回答里写明要用哪个工具、参数是什么 |
+| 工具结果 | tool result | `ToolResultMessage` | 第 1 章 | 工具执行完交还给模型的消息；失败时 `IsError` 为真 |
+| 结束原因 | stop reason | `StopReason` | 第 1 章 | 模型为什么停下：`stop`、`toolUse`、`length`、`error`、`aborted` |
+| 上下文 | context | `ai.Context`、`AgentContext` | 第 1 章 | 一次请求发给模型的全部内容：系统提示词、对话、工具声明 |
+| 假模型 | faux model | `ai.NewFaux` | 第 1 章 | 照台词回答、不联网的模型，测试和 demo 都用它 |
+| 系统提示词 | system prompt | `SystemPrompt`、`harness.BuildSystemPrompt` | 第 1 章 | 给模型定规矩的话，放在对话前面；第 6 章起由 harness 拼出来，写明工作目录、工具、规矩和项目说明文件 |
+| 模型服务 | provider | `ai.NewOpenAI` | 第 2 章 | 提供模型接口的厂商或网关 |
+| agent | agent | `RunAgentLoop`、`Agent` | 第 4 章 | 一个循环：把对话发给模型，执行模型要求的工具，把结果送回去，直到模型不再调用工具 |
+| 轮 | turn | `turn_start`、`turn_end` | 第 4 章 | 请求一次模型，加上执行它要的工具 |
+| 插话 | steer | `Steer` | 第 5 章 | 运行中插进来的一句话，这一轮的工具做完就进对话 |
+| 后续消息 | follow-up | `FollowUp` | 第 5 章 | 排着队的一句话，agent 本来要停下时才进对话 |
+| harness | harness | `AgentSession` | 第 6 章 | 包在循环外面、让它真正能用的那一层：系统提示词、内置工具、会话存盘、压缩、重试、权限、界面 |
+| 项目说明文件 | context file | `AGENTS.md`、`harness.LoadContextFiles` | 第 6 章 | 放在项目目录里、写给 agent 看的规矩，harness 从工作目录往上找，原文放进系统提示词 |
+| 内置工具 | built-in tools | `tools.Coding` | 第 6 章 | harness 交给模型的 `read`、`write`、`edit`、`bash` |
+| 界面 | mode | `modes.RunPrint`、`RunJSON`、`RunInteractive` | 第 6 章 | 把同一个会话接到一个入口上的那段代码：一次性输出、JSON 事件流、交互式终端 |
+| 会话 | session | `SessionManager` | 第 8 章 | 存在文件里、能恢复和分支的一段对话 |
+| 会话文件 | session file | `harness.OpenSession` | 第 8 章 | 存会话的 JSONL 文件：第一行是会话头，之后一行一条记录，每条记录的 `parentId` 指向父亲 |
+| 叶子 | leaf | `LeafID` | 第 8 章 | 会话树上当前的那条记录，下一条消息挂在它下面；从叶子走到根就是发给模型的对话 |
+| 分支 | branch | `Branch`、`/branch` | 第 8 章 | 把叶子挪到较早的一条记录，从那里换一条路走，原来的路还留在文件里 |
+| 钩子 | hook | `TransformContext`、`ConvertToLLM`、`BeforeToolCall`、`AfterToolCall` | 第 9 章 | 循环在固定时刻调用的、由配置给出的函数 |
+| 扩展 | extension | `harness.Extension` | 第 9 章 | 一个函数，通过钩子加工具、命令，拦截工具调用，不改核心代码 |
+| 执行环境 | execution environment | `env.ExecutionEnv` | 第 10 章 | 工具读写文件和执行命令都经过的接口；本机目录版是 `env.Local`，容器版是 `env.Docker` |
+| 权限确认 | permission prompt | `harness.UI.Confirm`、`extensions/permissiongate` | 第 10 章 | 危险的命令执行之前问你一句是或否，没有界面时直接拦下 |
+| 压缩 | compaction | — | 第 11 章 | 对话超出窗口时，用摘要代替旧消息 |
 
 ## Go 和 TypeScript 对照
 

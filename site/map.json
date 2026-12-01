@@ -89,50 +89,50 @@
       "told": false
     },
     "ctx": {
-      "chapters": [],
+      "chapters": ["06-harness"],
       "where": "第 6 章 · Harness",
       "title": "最小 harness",
-      "solves": "系统提示词、项目说明文件、读写改文件和执行命令。",
+      "solves": "模型只知道每次请求里写给它的东西。从工作目录往上找 AGENTS.md 拼出系统提示词，再配上读、写、改文件和执行命令四个工具。",
       "pi": "core/system-prompt.ts、core/resource-loader.ts、core/tools/",
       "told": false
     },
     "print": {
-      "chapters": [],
+      "chapters": ["06-harness"],
       "where": "第 6 章 · 界面",
       "title": "最小 harness",
-      "solves": "同一个会话接到不同入口。",
+      "solves": "问一句，打印回答，退出。退出码告诉调用它的脚本结果：0 是答完了，1 是没答成，2 是命令行用错了。",
       "pi": "modes/、packages/tui",
       "told": false
     },
     "ui": {
-      "chapters": [],
+      "chapters": ["07-modes"],
       "where": "第 7 章 · 界面",
       "title": "两种界面：交互式终端与 JSON 事件流",
-      "solves": "同一个会话接到不同入口。",
+      "solves": "同一个会话接两种界面。JSON 模式把每个事件写成一行给程序读，交互模式边跑边显示，运行中可以插话、喊停。",
       "pi": "modes/、packages/tui",
       "told": false
     },
     "session": {
-      "chapters": [],
+      "chapters": ["08-sessions"],
       "where": "第 8 章 · Harness",
-      "title": "会话持久化",
-      "solves": "对话存盘、恢复、分支。",
+      "title": "会话文件",
+      "solves": "每条消息结束时往会话文件里追加一行，进程被杀也最多坏掉最后一行。下次启动接着聊，或者从较早的一条记录换一条路走。",
       "pi": "core/session-manager.ts",
       "told": false
     },
     "ext": {
-      "chapters": [],
+      "chapters": ["09-extensions"],
       "where": "第 9 章 · Harness",
       "title": "钩子与扩展",
-      "solves": "不改核心就能加工具、拦截调用。",
+      "solves": "循环在四个固定的时刻调用配置里给的函数。扩展靠它们加工具、拦下对 .env 的写入，不改一行核心代码。",
       "pi": "core/extensions/",
       "told": false
     },
     "sandbox": {
-      "chapters": [],
+      "chapters": ["10-sandbox"],
       "where": "第 10 章 · Harness",
       "title": "执行环境与权限",
-      "solves": "模型生成的命令不可信：沙箱、权限确认。",
+      "solves": "模型给的命令不可信。文件工具出不了工作目录，或者连命令一起放进 Docker 容器；危险的命令执行之前先问你。",
       "pi": "docs/security.md、docs/containerization.md",
       "told": false
     },
@@ -170,11 +170,6 @@
     }
   },
   "planned": [
-    { "label": "第 6 章", "title": "最小 harness" },
-    { "label": "第 7 章", "title": "两种界面：交互式终端与 JSON 事件流" },
-    { "label": "第 8 章", "title": "会话持久化" },
-    { "label": "第 9 章", "title": "钩子与扩展" },
-    { "label": "第 10 章", "title": "执行环境与权限" },
     { "label": "第 11 章", "title": "上下文压缩" },
     { "label": "第 12 章", "title": "出错与重试" },
     { "label": "第 13 章", "title": "技能与提示词模板" },
@@ -186,6 +181,11 @@
     "02-real-model": "解析 SSE，把分片到达的工具参数拼回来。",
     "03-tools": "把每一种失败都变成交还给模型的工具结果。",
     "04-agent-loop": "请求模型、执行工具、送回结果，直到模型不再调用工具。",
-    "05-agent": "运行中可以喊停、插话、排一句后续消息。"
+    "05-agent": "运行中可以喊停、插话、排一句后续消息。",
+    "06-harness": "读 AGENTS.md 拼出系统提示词，配上四个工具，afz -p 问一句答一句。",
+    "07-modes": "同一个会话接两种界面：一行一个事件的 JSON，和能插话、喊停的交互式终端。",
+    "08-sessions": "每条消息追加一行，下次接着聊，还能从较早的记录换一条路走。",
+    "09-extensions": "循环上开四个钩子，扩展不改核心就能加工具、拦调用。",
+    "10-sandbox": "文件工具出不了工作目录，或者整个放进容器；危险的命令执行之前先问你。"
   }
 }

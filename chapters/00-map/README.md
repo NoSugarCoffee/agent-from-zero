@@ -45,11 +45,11 @@
 | 工具调用与校验 | 模型给的参数不可信，先校验再执行 | `packages/agent/src/types.ts`、`packages/schema` | [第 3 章](../03-tools/) |
 | Agent 循环 | 请求模型、执行工具、送回结果，直到结束 | `packages/agent/src/agent-loop.ts` | [第 4 章](../04-agent-loop/) |
 | 中断与排队 | 运行中打断、插话、排后续消息 | `packages/agent/src/agent.ts` | [第 5 章](../05-agent/) |
-| 上下文组装、内置工具 | 系统提示词、项目说明文件、读写改文件和执行命令 | `core/system-prompt.ts`、`core/resource-loader.ts`、`core/tools/` | 第 6 章 |
-| 界面 | 同一个会话接到不同入口 | `modes/`、`packages/tui` | 第 6、7 章 |
-| 会话持久化 | 对话存盘、恢复、分支 | `core/session-manager.ts` | 第 8 章 |
-| 扩展机制 | 不改核心就能加工具、拦截调用 | `core/extensions/` | 第 9 章 |
-| 执行环境与安全 | 模型生成的命令不可信：沙箱、权限确认 | `docs/security.md`、`docs/containerization.md`、`packages/durable/src/env/` | 第 10 章 |
+| 上下文组装、内置工具 | 系统提示词、项目说明文件、读写改文件和执行命令 | `core/system-prompt.ts`、`core/resource-loader.ts`、`core/tools/` | [第 6 章](../06-harness/) |
+| 界面 | 同一个会话接到不同入口 | `modes/`、`packages/tui` | [第 6 章](../06-harness/)、[第 7 章](../07-modes/) |
+| 会话持久化 | 对话存盘、恢复、分支 | `core/session-manager.ts` | [第 8 章](../08-sessions/) |
+| 扩展机制 | 不改核心就能加工具、拦截调用 | `core/extensions/` | [第 9 章](../09-extensions/) |
+| 执行环境与安全 | 模型生成的命令不可信：沙箱、权限确认 | `docs/security.md`、`docs/containerization.md`、`packages/durable/src/env/` | [第 10 章](../10-sandbox/) |
 | 上下文压缩 | 对话超出窗口时摘要旧内容 | `core/compaction/` | 第 11 章 |
 | 出错与重试 | 限流、断流、输出被截断 | `core/agent-session.ts` | 第 12 章 |
 | 技能与模板 | 说明按需加载，不占上下文 | `core/skills.ts`、`core/prompt-templates.ts` | 第 13 章 |
