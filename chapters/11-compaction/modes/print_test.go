@@ -112,7 +112,7 @@ func TestRunPrintReportsAutoCompactionOnErrOut(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			faux := ai.NewFaux(
-				ai.FauxMessage(ai.TextContent{Text: "第一答"}), ai.FauxMessage(ai.TextContent{Text: "第二答"}),
+				longText("第一答"), longText("第二答"),
 				c.summary, ai.FauxMessage(ai.TextContent{Text: "第三答"}),
 			)
 			s := newCompactingSession(t, faux, harness.CompactionSettings{ContextWindow: 50, ReserveTokens: 10, KeepRecentTokens: 1})

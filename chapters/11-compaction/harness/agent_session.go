@@ -86,6 +86,11 @@ func CreateAgentSession(opts SessionOptions) (*AgentSession, error) {
 	if opts.Env == nil {
 		return nil, errors.New("harness: SessionOptions.Env is nil; pass env.NewLocal(cwd) or another execution environment")
 	}
+	// The part kept verbatim alone would be over the threshold, so every prompt would compact.
+	if c := opts.Compaction; c.ContextWindow > 0 && c.ContextWindow <= c.ReserveTokens+c.KeepRecentTokens {
+		return nil, fmt.Errorf("harness: SessionOptions.Compaction.ContextWindow %d must be larger than ReserveTokens %d plus KeepRecentTokens %d; a compaction could never get the context under the threshold",
+			c.ContextWindow, c.ReserveTokens, c.KeepRecentTokens)
+	}
 
 	extensions, err := loadExtensions(opts.Tools, opts.Extensions)
 	if err != nil {
@@ -356,7 +361,8 @@ func (s *AgentSession) Continue(ctx context.Context) error {
 }
 
 // Compact summarizes everything before the cut point and records it. It returns agent.ErrBusy
-// while a run is active and ErrNothingToCompact when the cut point finds nothing to summarize.
+// while a run is active, ErrNothingToCompact when the cut point finds nothing to summarize and
+// ErrCompactionNotSmaller when the summary would not make the context smaller.
 //
 // When the summary fails, nothing is recorded and the transcript stays as it was.
 func (s *AgentSession) Compact(ctx context.Context, instructions string) (CompactionResult, error) {
@@ -379,8 +385,8 @@ func (s *AgentSession) compactIfFull(ctx context.Context) error {
 	case err == nil:
 	case ctx.Err() != nil:
 		return fmt.Errorf("harness: stopped during automatic compaction; the message was not sent: %w", ctx.Err())
-	// Nothing to compact is no failure: the window is just small for one turn.
-	case !errors.Is(err, ErrNothingToCompact):
+	// Neither is no failure: the window is small for what there is, and the run may still fit.
+	case !errors.Is(err, ErrNothingToCompact) && !errors.Is(err, ErrCompactionNotSmaller):
 		// An event, not a UI notice: print and JSON mode bind no UI, and binding one
 		// would tell the extensions that a person is there to ask.
 		s.emit(CompactionFailedEvent{Error: err.Error()})
@@ -399,6 +405,11 @@ func (s *AgentSession) compact(ctx context.Context, instructions string, reason 
 	summary, err := Summarize(ctx, s.stream, plan.summarize, plan.previous, instructions)
 	if err != nil {
 		return CompactionResult{}, err
+	}
+	// Recording it would only make the context larger, and the next check would compact again.
+	tokensAfter := plan.tokensAfter(summary, s.promptTokens)
+	if tokensAfter >= plan.tokensBefore {
+		return CompactionResult{}, ErrCompactionNotSmaller
 	}
 
 	// Held so a run that starts now saves its first message under the compaction, not beside it.
@@ -424,7 +435,7 @@ func (s *AgentSession) compact(ctx context.Context, instructions string, reason 
 		return CompactionResult{}, fmt.Errorf("harness: compaction saved, but a run started before the transcript could take it: %w", setErr)
 	}
 
-	result := CompactionResult{TokensBefore: plan.tokensBefore, TokensAfter: s.session.contextTokens(s.promptTokens)}
+	result := CompactionResult{TokensBefore: plan.tokensBefore, TokensAfter: tokensAfter}
 	s.emit(CompactionEndEvent{TokensBefore: result.TokensBefore, TokensAfter: result.TokensAfter, Reason: reason})
 	return result, nil
 }

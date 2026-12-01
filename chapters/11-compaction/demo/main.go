@@ -117,12 +117,15 @@ func run(interactive bool) error {
 
 	fmt.Println()
 	fmt.Println("== 窗口快满时自动压缩 ==")
-	// Without tools the system prompt is short; the first answer leaves the context under
-	// 220 - 20 = 200 tokens, the second takes it over.
-	small := harness.CompactionSettings{ContextWindow: 220, ReserveTokens: 20, KeepRecentTokens: 1}
+	// Without tools the system prompt is short. The long first answer leaves the context just
+	// under 180 - 20 = 160 tokens, the short second one takes it over, and replacing the first
+	// turn by a summary brings it well under again, so the next prompt would not compact.
+	small := harness.CompactionSettings{ContextWindow: 180, ReserveTokens: 20, KeepRecentTokens: 1}
+	fmt.Printf("（窗口 %d tokens，给回答留 %d：估算超过 %d 时，下一句发出之前先压缩）\n",
+		small.ContextWindow, small.ReserveTokens, small.ContextWindow-small.ReserveTokens)
 	week := ai.NewFaux(
 		answer(mondayNotes),
-		answer(tuesdayNotes),
+		answer("周二给登录接口加限流，细节在 b.txt 里。"),
 		answer("## Goal\n排周一、周二的工作。\n## Progress\n周一改登录页，列了 12 项。\n## Key Decisions\n无。\n## Next Steps\n无。"),
 		answer("先改页面再加限流：限流的倒计时要显示在新页面上。"),
 	)
@@ -265,19 +268,24 @@ func toolCall(id, name, args string) ai.ToolCall {
 	return ai.ToolCall{ID: id, Name: name, Arguments: []byte(args)}
 }
 
+// interactiveWindow is the context window of the interactive demo, in tokens.
+const interactiveWindow = 380
+
 // runInteractive uses workEnv too, so the window fills after the same number of lines everywhere.
 func runInteractive(project string, work workEnv) error {
 	model := &slowModel{
 		answers: []ai.AssistantMessage{
-			answer("你好！我是离线的演示模型，回答都是写好的，你说什么都一样。这个会话的上下文窗口只有 320 个 token，" +
-				"光系统提示词就占了一大半，所以再聊两三句就会满。满了以后，下一句话发出去之前会先自动压缩一次，" +
-				"屏幕上会多一行提示，写着压缩前后各有多少 token。"),
+			answer(fmt.Sprintf("你好！我是离线的演示模型，回答都是写好的，你说什么都一样。这个会话的上下文窗口只有 %d 个 token，"+
+				"光系统提示词就占了一大半，所以再聊三四句就会满。满了以后，下一句话发出去之前会先自动压缩一次，"+
+				"屏幕上会多一行提示，写着压缩前后各有多少 token。压缩之后又能再聊几句，然后再压缩一次。", interactiveWindow)),
 			answer("压缩的时候，较早的对话会交给模型写成一份摘要，只有最近的一轮原样留下。摘要以一条用户消息的样子放在对话最前面，" +
-				"模型照样能接着聊。原来的消息并没有删掉：会话文件里多了一条压缩记录，输入 /tree 就能看到它挂在树上的位置。"),
+				"模型照样能接着聊。原来的消息并没有删掉：会话文件里多了一条压缩记录，输入 /tree 就能看到它挂在树上的位置，" +
+				"前面的消息都还在它上面。"),
 			answer("也可以随时输入 /compact 手动压缩，后面可以跟一句说明，比如 /compact 重点记下文件名，这句话会原样写进摘要请求。" +
-				"对话太短时它会告诉你没有可压缩的。压缩要等模型写完摘要，这时按 Ctrl+C 会停下压缩，对话保持原样。"),
+				"对话太短时它会告诉你没有可压缩的；摘要要是比它替换的内容还长，它也不压缩。压缩要等模型写完摘要，" +
+				"这时按 Ctrl+C 会停下压缩，对话保持原样。"),
 		},
-		summary: answer("## Goal\n试用压缩。\n## Progress\n模型讲了压缩。\n## Key Decisions\n无。\n## Next Steps\n无。"),
+		summary: answer("## Goal\n试压缩\n## Progress\n聊了几句\n## Key Decisions\n无\n## Next Steps\n无"),
 	}
 	s, err := harness.CreateAgentSession(harness.SessionOptions{
 		Cwd:            project,
@@ -286,7 +294,7 @@ func runInteractive(project string, work workEnv) error {
 		ContextCeiling: project,
 		Session:        harness.InMemorySession(),
 		Env:            work,
-		Compaction:     harness.CompactionSettings{ContextWindow: 320, ReserveTokens: 20, KeepRecentTokens: 1},
+		Compaction:     harness.CompactionSettings{ContextWindow: interactiveWindow, ReserveTokens: 20, KeepRecentTokens: 1},
 	})
 	if err != nil {
 		return err
@@ -294,7 +302,7 @@ func runInteractive(project string, work workEnv) error {
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
 	defer signal.Stop(interrupts)
-	fmt.Println("== 交互模式（假模型，上下文窗口 320 tokens，会话只在内存里；聊几句会自动压缩，也可以试 /compact 和 /tree）==")
+	fmt.Printf("== 交互模式（假模型，上下文窗口 %d tokens，会话只在内存里；聊几句会自动压缩，也可以试 /compact 和 /tree）==\n", interactiveWindow)
 	return modes.RunInteractive(context.Background(), s, modes.InteractiveOptions{
 		In:        os.Stdin,
 		Out:       os.Stdout,
