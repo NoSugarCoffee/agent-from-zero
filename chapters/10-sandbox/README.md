@@ -1,6 +1,6 @@
 # 第 10 章 执行环境与权限：工具碰得到什么，执行前问不问
 
-第 6 章的 `bash` 工具会执行模型给的任何命令，用的是你的账号、你的权限。模型给的命令不可信：它可能会错了你的意思，也可能被某个文件里的一句话带偏。你也许会想，它至少只在项目目录里活动吧？
+第 6 章的 `bash` 工具会执行模型给的任何命令，用的是你的账号、你的权限。模型给的命令不可信：它可能理解错你的意思，也可能被某个文件里的一句话带偏。你也许会想，它至少只在项目目录里活动吧？
 
 不一定。这一章回答两个问题：工具碰得到什么，执行之前要不要问你。做完，你手里有一个执行环境（execution environment）接口和它的两个实现：本机目录版让文件工具出不了工作目录，容器版把读写文件和执行命令都放进一个 Docker 容器。另外还有一个扩展，在危险的命令执行之前问你一句。代码已经写好了，先跑起来：
 
@@ -178,7 +178,7 @@ build 不在了
 
 `rm -fr build` 和 `rm -rf build` 做的是同一件事，可它没有被问，直接执行了，`build 不在了`。危险命令的模式里写的是 `-rf?`，也就是 `-r` 后面可以跟一个 `f`，`-fr` 对不上。假模型的台词是写死的，所以它还在说「你没同意」。替身预设的回答是先否后是，第一次没问，第一个「否」就留给了第二次。
 
-模式可以再加，可 `rm -r -f`、`find build -delete`、`python -c "..."` 都能删目录，列不完。所以按规则确认防的是失手：模型一时手快写了一条 `rm -rf`，你有机会说不。改回去。
+模式可以再加，可 `rm -f -r build`（我们在副本里试过，同样没有被问）、`find build -delete`、`python -c "..."` 都能删目录，列不完。所以按规则确认防的是失手：模型一时手快写了一条 `rm -rf`，你有机会说不。改回去。
 
 ### 试验 4：在容器里再来一次
 
@@ -211,7 +211,7 @@ Command exited with code 1
 宿主机上的 /work/notes.txt：在容器里写的
 ```
 
-这段输出是用 `python:3.12-slim` 跑的：我们的机器上没有 `debian:bookworm-slim`，就在 demo 的副本里把镜像临时换成了本机已有的这个。它和 `debian:bookworm-slim` 一样基于 Debian，带着 `bash` 和 `setsid`，换成默认镜像结果相同。
+这段输出是用 `python:3.12-slim` 跑的：我们的机器上没有 `debian:bookworm-slim`，就在 demo 的副本里把镜像临时换成了本机已有的这个。我们没有用 `debian:bookworm-slim` 实际跑过。输出里和镜像有关的只有 `cat` 的报错和 `uname -s` 的 `Linux`，两个镜像都基于 Debian，用的是同一套 GNU 工具，所以预计你看到的一样。
 
 同样的 `cat ../secret.txt`，这次是 `No such file or directory`：容器里只挂进了 `project` 一个目录，它的上一级在容器里是另一个目录，没有 `secret.txt`。这里没有任何路径检查，`cat` 是照常执行的，只是要的文件不存在。`write notes.txt` 写进了容器里的工作目录，最后一行从宿主机上读到了同样的内容，说明工作目录是同一个目录。`uname -s` 打印 `Linux`：在 macOS 上跑也是 `Linux`，命令确实是在容器里执行的。demo 起的容器还关掉了网络，命令连不出去。
 
@@ -282,7 +282,7 @@ type ExecutionEnv interface {
 
 三种操作各一个方法，外加 `Cwd`：工作目录在模型眼里叫什么。本机版是项目的绝对路径，容器版是 `/workspace`。`Exec` 返回的 `ExecResult` 就是第 6 章 `RunCommand` 返回的 `CommandResult`，换了个名字搬进 `env`，多一个字段 `StopError`，第 6 步讲。
 
-Go 的接口不用声明「我实现了它」，一个类型有接口要的全部方法，就算实现了。所以接口通常写在用它的一方：使用方说自己要什么，谁满足都行。用 `ExecutionEnv` 的有两个包，`tools` 和 `harness`，它就放在两边都要 import 的 `env` 里。`harness/agent_session_test.go` 里有一个假环境，它在测试那一边，一行也没提 `ExecutionEnv`：
+Go 的接口不用声明「我实现了它」，一个类型有接口要的全部方法，就算实现了。`harness/agent_session_test.go` 里的假环境就是这样，没有一行代码声明它实现了 `ExecutionEnv`：
 
 ```go
 type fakeEnv struct {
@@ -296,6 +296,8 @@ func (e *fakeEnv) Cwd() string { return e.cwd }
 ```
 
 下面还有 `ReadFile`、`WriteFile`、`Exec` 三个方法，四个齐了，它就能当执行环境用。`TestAgentSessionUsesEnvCwdInPrompt` 用它检查 `Cwd` 返回 `/workspace` 时，系统提示词里的工作目录就是 `/workspace`。
+
+因为实现的一方不用 import 接口，Go 的接口通常写在用它的一方：使用方说自己要什么，谁满足都行。`ExecutionEnv` 有两个使用方，`tools` 和 `harness`。放在任何一方，另一方都得去 import 它，所以干脆放在两边本来就要 import 的 `env` 里，和实现放在一起。
 
 ### 第 2 步：工具只认接口（`tools/*.go`）
 
@@ -399,7 +401,7 @@ func inside(root, path string) bool {
 	}
 ```
 
-解析不了，就把最后一段记进 `rest`，去解析上一级；一直到某个存在的祖先目录解析成功，再把 `rest` 接回去。写入时文件就会建在那里。比如 `dir/new.txt`，而 `dir` 是指向外面的链接：解析出来是外面的目录接上 `new.txt`，被拒绝，外面不会多出一个文件。省略的几行处理一种特殊情况：一个指向不存在的文件的符号链接，往它里面写会在链接指向的地方建出文件，所以检查链接的目标。
+解析不了，就把最后一段记进 `rest`，去解析上一级；一直到某个存在的祖先目录解析成功，再把 `rest` 接回去。写入时文件就会建在那里。比如 `dir/new.txt`，而 `dir` 是指向外面的链接：解析出来是外面的目录接上 `new.txt`，被拒绝，外面不会多出一个文件。省略的几行处理一种特殊情况：一个指向不存在的文件的符号链接，通过它写入会在链接指向的地方建出文件，所以检查链接的目标。
 
 被拒绝时返回的是 `*OutsideRootError`，一个带字段的错误：
 
@@ -410,7 +412,7 @@ type OutsideRootError struct {
 }
 ```
 
-调用方想知道「是不是越界了，越的是哪个路径」，不用去匹配错误文字，用 `errors.As` 把它取出来。`env/local_test.go` 的检查函数就是这样写的：
+想知道「是不是越界了，越的是哪个路径」，不用去匹配错误文字，用 `errors.As` 把它取出来。这一章的代码里只有测试这样用，`env/local_test.go` 的检查函数：
 
 ```go
 	var outside *env.OutsideRootError
@@ -423,7 +425,7 @@ type OutsideRootError struct {
 
 `errors.As` 沿着错误的包装链往里找，找到一个 `*env.OutsideRootError` 就放进 `outside`，返回 true；之后就能读它的 `Path` 字段了。错误被 `fmt.Errorf("...: %w", err)` 包过几层也找得到。
 
-这套检查有两个局限。第一，检查和打开是两步：两步之间要是有人把路径换成一个指向外面的符号链接，检查就失效了。Go 1.24 的 `os.Root` 能关掉这个空档，这份教程停在 Go 1.23（`go.mod` 里写的版本），而且命令本来就不受限制，现在知道有这么一个空档就够了。第二，根目录本身是符号链接时，用链接目标的写法拼出来的绝对路径，只要没写成完全解析的样子，会被前半段的字面检查拒绝。这是宁可多拒，不会放出去。
+这套检查有两个局限。第一，检查和打开是两步：两步之间要是有人把路径换成一个指向外面的符号链接，检查就失效了。Go 1.24 的 `os.Root` 能关掉这个空档，这份教程停在 Go 1.23（`go.mod` 里写的版本），而且命令本来就不受限制，现在知道有这么一个空档就够了。第二，根目录本身是符号链接时，有的绝对路径明明在里面也会被拒。比如根目录给的是 `~/link`，它指向 `/var/folders/…/real`：`~/link/a.txt` 和完全解析过的 `/private/var/folders/…/real/a.txt` 都能读，`/var/folders/…/real/a.txt` 却被前半段的字面检查拒绝，因为它既不是 `cwd` 的写法，也不是 `root` 的写法。这是宁可多拒，不会放出去。
 
 `env/local_test.go` 把这些情况都写成了测试，跑一下：
 
@@ -493,7 +495,7 @@ go test ./env -run TestLocal -v
 	args = append(args, "-v", hostDir+":"+dockerWorkdir, "-w", dockerWorkdir, opts.Image, "sleep", "infinity")
 ```
 
-`-v` 把宿主机的工作目录挂到容器里的 `/workspace`，读写都直接落在宿主机上，试验 4 的 `notes.txt` 就是这样回到宿主机的。`sleep infinity` 让容器一直活着，之后每个操作都是对它的一次 `docker exec`。`--user` 用你在宿主机上的用户编号，容器里写出来的文件属于你，不属于 root。`--rm` 让容器停下时自动删掉，`Close` 用 `docker rm -f` 停掉它。名字是 `afz-` 加一串随机字符，`docker run` 中途失败时，靠这个名字把可能已经建出来的容器删掉。
+`-v` 把宿主机的工作目录挂到容器里的 `/workspace`，读写都直接落在宿主机上，试验 4 的 `notes.txt` 就是这样回到宿主机的。`sleep infinity` 让容器一直活着，之后每个操作都是对它的一次 `docker exec`。`--init` 让容器里的 1 号进程是一个小小的 init 程序，由它做 init 系统的日常工作，比如回收僵尸进程，命令起的子进程退出后不会一直挂着。`--user` 用你在宿主机上的用户编号，容器里写出来的文件属于你，不属于 root。`--rm` 让容器停下时自动删掉，`Close` 用 `docker rm -f` 停掉它。名字是 `afz-` 加一串随机字符，`docker run` 中途失败时，靠这个名字把可能已经建出来的容器删掉。
 
 读文件就是在容器里 `cat`：
 
@@ -594,7 +596,7 @@ var DangerousPatterns = []*regexp.Regexp{
 }
 ```
 
-三条正则表达式：`rm -r`、`rm -rf` 或 `rm --recursive`，`sudo`，`chmod` 或 `chown` 后面跟着 `777`。`(?i)` 不分大小写，`\b` 是单词边界，`firmware` 里的 `rm` 不算。试验 3 的 `-fr` 就是从第一条的缝里过去的。
+三条正则表达式：`rm -r`、`rm -rf` 或 `rm --recursive`，`sudo`，`chmod` 或 `chown` 后面跟着 `777`。`(?i)` 不分大小写，`\b` 是单词边界，`firmware` 里的 `rm` 不算。第一条只看紧跟在 `rm` 后面的那个参数：`-r` 或 `-rf` 开头就算，所以 `rm -r -f` 会被问；试验 3 的 `-fr` 和 `rm -f -r` 都是 `-f` 打头，就从这条缝里过去了。
 
 `New` 返回一个扩展，它登记一个 `OnToolCall` 处理器，主体是：
 
