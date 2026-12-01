@@ -322,6 +322,8 @@ func (u *recordingUI) Notify(message string) {
 	u.notices = append(u.notices, message)
 }
 
+func (u *recordingUI) Confirm(context.Context, string, string) bool { return false }
+
 func (u *recordingUI) all() []string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -331,11 +333,13 @@ func (u *recordingUI) all() []string {
 func TestExtensionContextReportsUI(t *testing.T) {
 	dir := t.TempDir()
 	var got []harness.ExtensionContext
+	var confirmed []bool
 	s := extensionSession(t, dir, ai.NewFaux().Stream, func(api *harness.ExtensionAPI) {
 		api.RegisterCommand(harness.Command{Name: "ui", Description: "Notify.",
 			Run: func(ctx context.Context, args string, ec harness.ExtensionContext) error {
 				got = append(got, ec)
 				ec.UI.Notify("有人吗")
+				confirmed = append(confirmed, ec.UI.Confirm(ctx, "可以吗？", "试试"))
 				return nil
 			}})
 	})
@@ -349,6 +353,9 @@ func TestExtensionContextReportsUI(t *testing.T) {
 	}
 	if got[0].HasUI || !got[1].HasUI {
 		t.Errorf("HasUI was %v before BindUI and %v after, want false and true", got[0].HasUI, got[1].HasUI)
+	}
+	if confirmed[0] {
+		t.Error("Confirm without a bound UI returned true, want false: nobody was asked")
 	}
 	if got[0].Cwd != dir {
 		t.Errorf("Cwd is %q, want %q", got[0].Cwd, dir)

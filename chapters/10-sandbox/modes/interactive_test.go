@@ -17,6 +17,7 @@ import (
 	"afz/agent"
 	"afz/ai"
 	"afz/extensions/hello"
+	"afz/extensions/permissiongate"
 	"afz/harness"
 	"afz/modes"
 	"afz/tools"
@@ -720,5 +721,96 @@ func TestInteractiveCommandWhileSteeringIsHeld(t *testing.T) {
 	}
 	if !slices.Equal(hasUI, []bool{true, false}) {
 		t.Errorf("HasUI was %v, want true during RunInteractive and false after it returned", hasUI)
+	}
+}
+
+// confirmQuestion is what the interactive mode prints when the permission gate asks about rmCommand.
+const (
+	rmCommand       = "rm -rf build && echo 删了"
+	confirmQuestion = "[确认] 允许执行这条命令吗？\n  " + rmCommand + "\n  (y/N) "
+)
+
+// gatedRun starts RunInteractive on a session with the permission gate whose model calls
+// bash rmCommand and then answers after, and sends a line that starts the run.
+func gatedRun(t *testing.T, after string) (*interactiveRun, *ai.Faux, *harness.AgentSession) {
+	t.Helper()
+	faux := ai.NewFaux(
+		ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "bash", Arguments: []byte(`{"command":"` + rmCommand + `"}`)}),
+		text(after),
+	)
+	s := extensionSession(t, faux.Stream, permissiongate.New(permissiongate.AskDangerous))
+	r := startInteractive(t, context.Background(), s)
+	r.write("清理一下\n")
+	return r, faux, s
+}
+
+// bashResult is the result of call_1 in the transcript.
+func bashResult(t *testing.T, s *harness.AgentSession) ai.ToolResultMessage {
+	t.Helper()
+	for _, m := range s.Messages() {
+		if r, ok := m.(ai.ToolResultMessage); ok && r.ToolCallID == "call_1" {
+			return r
+		}
+	}
+	t.Fatalf("the transcript has no result for call_1: %#v", s.Messages())
+	return ai.ToolResultMessage{}
+}
+
+func TestInteractiveConfirmReadsTheNextLine(t *testing.T) {
+	for _, answer := range []string{"y", " YES "} {
+		t.Run("allowed by "+answer, func(t *testing.T) {
+			r, _, s := gatedRun(t, "删好了")
+			at := r.waitOutput(confirmQuestion, 0)
+			r.write(answer + "\n")
+			r.waitOutput("> ", r.waitOutput("删好了\n", at))
+			r.closeInput()
+			r.waitNil()
+
+			if got := bashResult(t, s); got.IsError || got.Text != "删了\n" {
+				t.Errorf("bash result %#v, want the command run", got)
+			}
+			for _, m := range s.Messages() {
+				if u, ok := m.(ai.UserMessage); ok && u.Text != "清理一下" {
+					t.Errorf("the transcript has the user message %q: the answer was steered", u.Text)
+				}
+			}
+		})
+	}
+	t.Run("refused", func(t *testing.T) {
+		r, _, s := gatedRun(t, "那就不删")
+		at := r.waitOutput(confirmQuestion, 0)
+		r.write("n\n")
+		at = r.waitOutput("(y/N) [出错] Blocked by user\n", at-len("(y/N) "))
+		r.waitOutput("> ", r.waitOutput("那就不删\n", at))
+		r.closeInput()
+		r.waitNil()
+		if got := bashResult(t, s); !got.IsError {
+			t.Errorf("bash result %#v, want it blocked", got)
+		}
+	})
+}
+
+func TestInteractiveConfirmInterruptedMeansNo(t *testing.T) {
+	r, _, s := gatedRun(t, "不该说到这里")
+	at := r.waitOutput(confirmQuestion, 0)
+	r.sendInterrupt()
+	r.waitOutput("> ", r.waitOutput("[已中断]\n", at))
+	r.closeInput()
+	r.waitNil()
+	if got := bashResult(t, s); !got.IsError || strings.Contains(got.Text, "删了") {
+		t.Errorf("bash result %#v, want it blocked", got)
+	}
+}
+
+func TestInteractiveConfirmAtEOFMeansNo(t *testing.T) {
+	r, _, s := gatedRun(t, "那就不删")
+	r.waitOutput(confirmQuestion, 0)
+	r.closeInput()
+	r.waitNil()
+	if got := bashResult(t, s); !got.IsError || got.Text != "Blocked by user" {
+		t.Errorf("bash result %#v, want it blocked by the missing answer", got)
+	}
+	if !strings.Contains(r.out.String(), "那就不删\n") {
+		t.Errorf("Out lacks the answer after the blocked call:\n%s", r.out.String())
 	}
 }

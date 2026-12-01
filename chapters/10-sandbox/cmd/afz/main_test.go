@@ -318,3 +318,43 @@ func TestRunProtectsPaths(t *testing.T) {
 		t.Errorf("tool result is %#v, want the protected-path error", got)
 	}
 }
+
+func TestRunAskFlag(t *testing.T) {
+	cases := [][]string{
+		{"--ask", "bogus"},
+		{"--docker-image", "debian:bookworm-slim"}, // only with --docker
+		{"--no-network"},                           // only with --docker
+	}
+	for _, args := range cases {
+		d, _, stderr := testDeps(t, fullEnv, ai.NewFaux())
+		if code := run(context.Background(), args, d); code != 2 {
+			t.Errorf("run(%q) returned %d, want 2", args, code)
+		}
+		if stderr.String() != usage+"\n" {
+			t.Errorf("run(%q): stderr is %q, want the usage line", args, stderr.String())
+		}
+	}
+}
+
+func TestRunPrintModeBlocksDangerousCommands(t *testing.T) {
+	faux := ai.NewFaux(
+		ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "bash", Arguments: []byte(`{"command":"rm -rf x"}`)}),
+		ai.FauxMessage(ai.TextContent{Text: "没删"}),
+	)
+	d, _, stderr := testDeps(t, fullEnv, faux)
+	dir, _ := d.Getwd()
+	if err := os.Mkdir(filepath.Join(dir, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code := run(context.Background(), []string{"--no-session", "-p", "删掉 x"}, d); code != 0 {
+		t.Fatalf("run returned %d, want 0; stderr: %s", code, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "x")); err != nil {
+		t.Errorf("Stat(x) returned %v, want the directory still there", err)
+	}
+	sent := faux.Calls()[1].Messages
+	want := ai.ToolResultMessage{ToolCallID: "call_1", ToolName: "bash", Text: "Command blocked (no UI for confirmation)", IsError: true}
+	if got := sent[len(sent)-1]; got != want {
+		t.Errorf("tool result is %#v, want %#v", got, want)
+	}
+}

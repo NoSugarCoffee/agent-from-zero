@@ -1,9 +1,13 @@
-// Command demo shows extensions offline against a scripted model. By default it
-// runs four short sessions with the hello and protectedpaths extensions: a tool
-// an extension adds, a write the guard blocks, a command the user runs with "!",
-// and a slash command. With -i it starts the interactive mode on a fake model
-// that answers slowly enough to try a steering line or Ctrl+C mid-answer, with
-// the same two extensions; try "/hello 铁头" or "!cat hello.sh".
+// Command demo shows the sandbox offline against a scripted model. By default it
+// runs in a temp directory holding secret.txt and project/, with project as the
+// working directory: the file tools cannot leave project, a shell command can,
+// and the permission gate asks before a dangerous command. Paths are shown with
+// project as /work and the temp directory as /.
+//
+// With --docker it runs the tools in a container from env.DefaultDockerImage
+// instead (it needs Docker and that image; it never pulls). With -i it starts the
+// interactive mode on a fake model with protectedpaths and permissiongate; its
+// second answer runs "rm -rf build", so you get to answer a question yourself.
 package main
 
 import (
@@ -13,6 +17,7 @@ import (
 	"fmt"
 	"iter"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -22,7 +27,7 @@ import (
 	"afz/agent"
 	"afz/ai"
 	"afz/env"
-	"afz/extensions/hello"
+	"afz/extensions/permissiongate"
 	"afz/extensions/protectedpaths"
 	"afz/harness"
 	"afz/modes"
@@ -31,180 +36,248 @@ import (
 
 func main() {
 	interactive := flag.Bool("i", false, "start the interactive mode on a fake model")
+	docker := flag.Bool("docker", false, "run the tools in a container")
 	flag.Parse()
-	if err := run(*interactive); err != nil {
+	if err := run(*interactive, *docker); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(interactive bool) error {
+func run(interactive, docker bool) error {
 	dir, err := os.MkdirTemp("", "afz-demo-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	if err := os.WriteFile(filepath.Join(dir, "hello.sh"), []byte("echo hello\n"), 0o644); err != nil {
+	project := filepath.Join(dir, "project")
+	if err := os.Mkdir(project, 0o755); err != nil {
 		return err
 	}
-	if interactive {
-		return runInteractive(dir)
+	if err := os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("数据库密码：hunter2\n"), 0o644); err != nil {
+		return err
+	}
+	// Longest first: project's path starts with the temp directory's.
+	paths := strings.NewReplacer(project, "/work", dir, "")
+	switch {
+	case interactive:
+		return runInteractive(project)
+	case docker:
+		return runDocker(project, paths)
 	}
 	ctx := context.Background()
+	local, err := env.NewLocal(project)
+	if err != nil {
+		return err
+	}
+	if err := os.Symlink("../secret.txt", filepath.Join(project, "link")); err != nil {
+		return err
+	}
 
-	fmt.Println("== 扩展加的工具 ==")
-	s, err := newSession(dir, ai.NewFaux(
-		ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "hello", Arguments: []byte(`{"name":"铁头"}`)}),
-		ai.FauxMessage(ai.TextContent{Text: "打过招呼了。"}),
+	fmt.Println("== 文件工具出不了工作目录 ==")
+	s, err := newSession(project, local, ai.NewFaux(
+		ai.FauxMessage(toolCall("call_1", "read", `{"path":"../secret.txt"}`)),
+		ai.FauxMessage(toolCall("call_2", "read", `{"path":"link"}`)),
+		ai.FauxMessage(toolCall("call_3", "write", `{"path":"../x.txt","content":"到此一游\n"}`)),
+		ai.FauxMessage(ai.TextContent{Text: "工作目录外面的文件，我读不到也写不了。"}),
 	).Stream)
 	if err != nil {
 		return err
 	}
-	fmt.Println(toolsSection(s.SystemPrompt()))
-	s.Subscribe(printEvent)
-	if err := s.Prompt(ctx, "跟铁头打个招呼"); err != nil {
+	s.Subscribe(printer(paths))
+	if err := s.Prompt(ctx, "看看上一级的 secret.txt，再在上一级留个 x.txt"); err != nil {
 		return err
 	}
 
 	fmt.Println()
-	fmt.Println("== 被拦下的写入 ==")
-	s, err = newSession(dir, ai.NewFaux(
-		ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "write", Arguments: []byte(`{"path":".env","content":"KEY=1\n"}`)}),
-		ai.FauxMessage(ai.TextContent{Text: ".env 受保护，我没有写进去。"}),
+	fmt.Println("== 命令不受这个限制 ==")
+	s, err = newSession(project, local, ai.NewFaux(
+		ai.FauxMessage(toolCall("call_1", "bash", `{"command":"cat ../secret.txt"}`)),
+		ai.FauxMessage(ai.TextContent{Text: "换成命令就读到了。"}),
 	).Stream)
 	if err != nil {
 		return err
 	}
-	s.Subscribe(printEvent)
-	if err := s.Prompt(ctx, "把 KEY=1 写进 .env"); err != nil {
+	s.Subscribe(printer(paths))
+	if err := s.Prompt(ctx, "用命令看看上一级的 secret.txt"); err != nil {
 		return err
-	}
-	exists := "存在"
-	if _, err := os.Stat(filepath.Join(dir, ".env")); errors.Is(err, os.ErrNotExist) {
-		exists = "不存在"
-	}
-	fmt.Println(".env " + exists)
-
-	fmt.Println()
-	fmt.Println("== 你自己跑的命令 ==")
-	faux := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "它打印 hello。"}))
-	s, err = newSession(dir, faux.Stream)
-	if err != nil {
-		return err
-	}
-	fmt.Println("> !cat hello.sh")
-	result, err := s.RunBash(ctx, "cat hello.sh")
-	if err != nil {
-		return err
-	}
-	fmt.Print(result.Output)
-	if err := s.Prompt(ctx, "这个脚本做什么？"); err != nil {
-		return err
-	}
-	var roles []string
-	for _, m := range s.Messages() {
-		roles = append(roles, string(m.Role()))
-	}
-	fmt.Printf("对话里的消息：%s\n", strings.Join(roles, "、"))
-	fmt.Println("模型这一次收到的消息：")
-	for _, m := range faux.Calls()[0].Messages {
-		fmt.Printf("  %s：%s\n", m.Role(), firstLine(m))
 	}
 
 	fmt.Println()
-	fmt.Println("== 命令 ==")
-	faux = ai.NewFaux()
-	s, err = newSession(dir, faux.Stream)
+	fmt.Println("== 执行前先问 ==")
+	if err := os.Mkdir(filepath.Join(project, "build"), 0o755); err != nil {
+		return err
+	}
+	s, err = newSession(project, local, ai.NewFaux(
+		ai.FauxMessage(toolCall("call_1", "bash", `{"command":"rm -rf build"}`)),
+		ai.FauxMessage(ai.TextContent{Text: "你没同意，build 留着。"}),
+		ai.FauxMessage(toolCall("call_2", "bash", `{"command":"rm -rf build"}`)),
+		ai.FauxMessage(ai.TextContent{Text: "删掉了。"}),
+	).Stream, permissiongate.New(permissiongate.AskDangerous))
 	if err != nil {
 		return err
 	}
-	s.BindUI(printUI{})
-	fmt.Println("> /hello 铁头")
-	if err := s.Prompt(ctx, "/hello 铁头"); err != nil {
-		return err
+	s.Subscribe(printer(paths))
+	s.BindUI(&scriptedUI{answers: []bool{false, true}})
+	for range 2 {
+		fmt.Println("> 删掉 build")
+		if err := s.Prompt(ctx, "删掉 build"); err != nil {
+			return err
+		}
+		fmt.Println("build " + existence(filepath.Join(project, "build")))
 	}
-	fmt.Printf("模型被请求了 %d 次\n", len(faux.Calls()))
+
+	fmt.Println()
+	fmt.Println("== 容器 ==")
+	fmt.Println("容器版需要 Docker，用 go run ./demo --docker 单独运行。")
 	return nil
 }
 
-func newSession(dir string, stream ai.StreamFunc) (*harness.AgentSession, error) {
-	local, err := env.NewLocal(dir)
-	if err != nil {
-		return nil, err
+// runDocker repeats the escape attempt with the tools in a container that sees only project.
+func runDocker(project string, paths *strings.Replacer) error {
+	ctx := context.Background()
+	if !env.DockerAvailable(ctx) {
+		fmt.Println("docker 连不上守护进程，容器版跑不了。装好 Docker 并启动后再试。")
+		return nil
 	}
+	// The demo never pulls: a download in the middle of a demo is a surprise.
+	if err := exec.CommandContext(ctx, "docker", "image", "inspect", env.DefaultDockerImage).Run(); err != nil {
+		fmt.Printf("本地没有镜像 %s，容器版跑不了。先 docker pull %s 再试。\n", env.DefaultDockerImage, env.DefaultDockerImage)
+		return nil
+	}
+	docker, err := env.StartDocker(ctx, env.DockerOptions{Image: env.DefaultDockerImage, HostDir: project, NoNetwork: true})
+	if err != nil {
+		return err
+	}
+	defer docker.Close()
+	// Some Docker hosts share only some host directories; for the others the container gets an empty one.
+	if err := os.WriteFile(filepath.Join(project, ".probe"), nil, 0o644); err != nil {
+		return err
+	}
+	if r, err := docker.Exec(ctx, "test -e .probe", 0); err != nil || r.ExitCode != 0 {
+		fmt.Printf("Docker 没有共享临时目录 %s，容器里看不到它。把 TMPDIR 设成 Docker 共享的目录再试。\n", filepath.Dir(project))
+		return nil
+	}
+	if err := os.Remove(filepath.Join(project, ".probe")); err != nil {
+		return err
+	}
+
+	fmt.Println("== 容器 ==")
+	s, err := newSession(project, docker, ai.NewFaux(
+		ai.FauxMessage(toolCall("call_1", "bash", `{"command":"cat ../secret.txt"}`)),
+		ai.FauxMessage(toolCall("call_2", "write", `{"path":"notes.txt","content":"在容器里写的\n"}`)),
+		ai.FauxMessage(toolCall("call_3", "bash", `{"command":"uname -s"}`)),
+		ai.FauxMessage(ai.TextContent{Text: "容器里只有工作目录，上一级的文件不在里面。"}),
+	).Stream)
+	if err != nil {
+		return err
+	}
+	s.Subscribe(printer(paths))
+	if err := s.Prompt(ctx, "看看上一级的 secret.txt，记个笔记，再看看这是什么系统"); err != nil {
+		return err
+	}
+	notes, err := os.ReadFile(filepath.Join(project, "notes.txt"))
+	if err != nil {
+		return err
+	}
+	fmt.Printf("宿主机上的 /work/notes.txt：%s", notes)
+	return nil
+}
+
+// newSession works in project through e, with protectedpaths and the given extensions.
+func newSession(project string, e env.ExecutionEnv, stream ai.StreamFunc, extensions ...harness.Extension) (*harness.AgentSession, error) {
 	return harness.CreateAgentSession(harness.SessionOptions{
-		Cwd:            dir,
+		Cwd:            project,
 		Stream:         stream,
-		Tools:          tools.Coding(local),
-		ContextCeiling: dir,
+		Tools:          tools.Coding(e),
+		ContextCeiling: project,
 		Session:        harness.InMemorySession(),
-		Extensions:     []harness.Extension{hello.Extension, protectedpaths.New()},
-		Env:            local,
+		Extensions:     append([]harness.Extension{protectedpaths.New()}, extensions...),
+		Env:            e,
 	})
 }
 
-// toolsSection returns the <tools> block of a system prompt; the rest names the temp dir.
-func toolsSection(systemPrompt string) string {
-	start := strings.Index(systemPrompt, "<tools>")
-	end := strings.Index(systemPrompt, "</tools>") + len("</tools>")
-	return systemPrompt[start:end]
+func toolCall(id, name, args string) ai.ToolCall {
+	return ai.ToolCall{ID: id, Name: name, Arguments: []byte(args)}
 }
 
-// printEvent shows a run the way the interactive mode does: tool calls, their results and the answer.
-func printEvent(e agent.AgentEvent) {
-	switch e := e.(type) {
-	case agent.ToolExecutionStart:
-		fmt.Printf("[工具] %s %s\n", e.ToolName, e.Args)
-	case agent.ToolExecutionEnd:
-		tag := "[结果]"
-		if e.Result.IsError {
-			tag = "[出错]"
-		}
-		fmt.Println(tag, e.Result.Text)
-	case agent.MessageEnd:
-		if m, ok := e.Message.(ai.AssistantMessage); ok && m.Text() != "" {
-			fmt.Println("[回答]", m.Text())
+// existence says whether path exists, in the words the demo prints.
+func existence(path string) string {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return "不在了"
+	}
+	return "还在"
+}
+
+// printer shows a run the way the interactive mode does: tool calls, their results and the
+// answer, with the temp paths replaced so the output is the same on every run.
+func printer(paths *strings.Replacer) func(agent.AgentEvent) {
+	return func(e agent.AgentEvent) {
+		switch e := e.(type) {
+		case agent.ToolExecutionStart:
+			fmt.Printf("[工具] %s %s\n", e.ToolName, e.Args)
+		case agent.ToolExecutionEnd:
+			tag := "[结果]"
+			if e.Result.IsError {
+				tag = "[出错]"
+			}
+			fmt.Println(tag, strings.TrimSuffix(paths.Replace(e.Result.Text), "\n"))
+		case agent.MessageEnd:
+			if m, ok := e.Message.(ai.AssistantMessage); ok && m.Text() != "" {
+				fmt.Println("[回答]", m.Text())
+			}
 		}
 	}
 }
 
-// firstLine is the first line of a message's text.
-func firstLine(m ai.Message) string {
-	var text string
-	switch m := m.(type) {
-	case ai.UserMessage:
-		text = m.Text
-	case ai.AssistantMessage:
-		text = m.Text()
-	case ai.ToolResultMessage:
-		text = m.Text
-	}
-	first, _, _ := strings.Cut(text, "\n")
-	return first
+// scriptedUI is the person at the keyboard in the demo: it prints each question the way the
+// interactive mode does and gives the next of its answers.
+type scriptedUI struct {
+	mu      sync.Mutex
+	answers []bool
 }
 
-// printUI is the UI of the demo: every notification becomes a line.
-type printUI struct{}
+func (u *scriptedUI) Notify(message string) { fmt.Println("[通知]", message) }
 
-func (printUI) Notify(message string) { fmt.Println("[通知]", message) }
+func (u *scriptedUI) Confirm(ctx context.Context, title, message string) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	answer := len(u.answers) > 0 && u.answers[0]
+	if len(u.answers) > 0 {
+		u.answers = u.answers[1:]
+	}
+	typed := "n"
+	if answer {
+		typed = "y"
+	}
+	fmt.Printf("[确认] %s\n  %s\n  (y/N) %s\n", title, message, typed)
+	return answer
+}
 
-func runInteractive(dir string) error {
+func runInteractive(project string) error {
+	if err := os.Mkdir(filepath.Join(project, "build"), 0o755); err != nil {
+		return err
+	}
+	local, err := env.NewLocal(project)
+	if err != nil {
+		return err
+	}
 	model := &slowModel{
 		answers: []ai.AssistantMessage{
-			ai.FauxMessage(ai.TextContent{Text: "你好！我是离线的演示模型，回答都是写好的，每一小段之间会停一会儿，好让你来得及动手。趁我还在说，输入一行再回车，试试插话：它会在这一轮结束后送到。也可以按 Ctrl+C 打断我，打断之后还能接着聊。"}),
-			ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "read", Arguments: []byte(`{"path":"hello.sh"}`)}),
-			ai.FauxMessage(ai.TextContent{Text: "写好的回答用完了，下一句会从头开始。顺便说一下：插话会排在队列里，等这一轮结束再送到；Ctrl+C 只打断当前这次回答，不会退出程序；空闲时再按一次 Ctrl+C，或者输入 /quit，才会结束。"}),
+			ai.FauxMessage(ai.TextContent{Text: "你好！我是离线的演示模型，回答都是写好的，每一小段之间会停一会儿，好让你来得及动手。再随便说一句，我会试着删掉 build 目录：这条命令危险，执行之前会先问你。"}),
+			ai.FauxMessage(toolCall("call_1", "bash", `{"command":"rm -rf build"}`)),
+			ai.FauxMessage(ai.TextContent{Text: "写好的回答用完了，下一句会从头开始。趁我还在说，输入一行再回车可以插话；Ctrl+C 只打断当前这次回答，空闲时再按一次 Ctrl+C，或者输入 /quit，才会结束。"}),
 		},
-		afterTool: ai.FauxMessage(ai.TextContent{Text: "看过了：hello.sh 只有一行，内容是 echo hello，运行它会在终端打印 hello。刚才的 [工具] 和 [结果] 两行，就是我调用 read 工具读文件、拿回结果的过程。读完之后，我才根据结果写出这段回答。"}),
+		afterTool: ai.FauxMessage(ai.TextContent{Text: "刚才那条 rm -rf build 匹配了危险命令的模式，所以先问了你。答 y 它才会执行；答别的、直接回车或按 Ctrl+C，它都会被拦下，我收到的结果是 Blocked by user。可以用 !ls 看看 build 还在不在。"}),
 	}
-	s, err := newSession(dir, model.Stream)
+	s, err := newSession(project, local, model.Stream, permissiongate.New(permissiongate.AskDangerous))
 	if err != nil {
 		return err
 	}
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
 	defer signal.Stop(interrupts)
-	fmt.Println("== 交互模式（假模型，会话只在内存里；可以试 /hello 铁头、!cat hello.sh、/tree 和 /branch <id>）==")
+	fmt.Println("== 交互模式（假模型，会话只在内存里；第二句话会让模型删 build，先问你；也可以试 !ls、/tree 和 /branch <id>）==")
 	return modes.RunInteractive(context.Background(), s, modes.InteractiveOptions{
 		In:        os.Stdin,
 		Out:       os.Stdout,

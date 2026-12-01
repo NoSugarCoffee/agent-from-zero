@@ -256,7 +256,7 @@ func (s *AgentSession) RunBash(ctx context.Context, command string) (BashExecuti
 }
 
 // BindUI gives the session the UI of the mode that drives it. BindUI(nil) unbinds it:
-// handlers then see HasUI false and a UI that does nothing.
+// handlers then see HasUI false and a UI that does nothing and answers every Confirm with false.
 func (s *AgentSession) BindUI(ui UI) {
 	s.uiMu.Lock()
 	defer s.uiMu.Unlock()

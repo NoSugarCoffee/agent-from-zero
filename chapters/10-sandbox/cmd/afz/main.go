@@ -6,6 +6,12 @@
 // Every conversation is saved to a new file under ~/.afz/sessions. afz -c
 // continues the most recent one for the current directory, --session <file>
 // uses the named file, and --no-session saves nothing.
+//
+// The file tools stay inside the current directory; shell commands do not. With
+// --docker, files and commands both run in a container that sees only the current
+// directory, at /workspace; --docker-image picks the image and --no-network cuts it
+// off the network. Before a dangerous command runs, afz asks; --ask all asks before
+// every command. Print and JSON mode have nobody to ask, so the command is blocked.
 package main
 
 import (
@@ -20,6 +26,7 @@ import (
 
 	"afz/ai"
 	"afz/env"
+	"afz/extensions/permissiongate"
 	"afz/extensions/protectedpaths"
 	"afz/harness"
 	"afz/modes"
@@ -62,7 +69,10 @@ type deps struct {
 	ContextCeiling string
 }
 
-const usage = `usage: afz [-c | --session <file> | --no-session] [-p "prompt" [--mode text|json]]`
+const usage = `usage: afz [-c | --session <file> | --no-session] [--docker [--docker-image <image>] [--no-network]] [--ask dangerous|all] [-p "prompt" [--mode text|json]]`
+
+// askModes maps the values of --ask to the gate's modes.
+var askModes = map[string]permissiongate.Mode{"dangerous": permissiongate.AskDangerous, "all": permissiongate.AskAll}
 
 // run is the whole program; it returns the exit code.
 func run(ctx context.Context, args []string, d deps) int {
@@ -74,6 +84,10 @@ func run(ctx context.Context, args []string, d deps) int {
 	continueLast := flags.Bool("c", false, "continue the most recent session of the current directory")
 	sessionPath := flags.String("session", "", "the session file to use")
 	noSession := flags.Bool("no-session", false, "save nothing")
+	docker := flags.Bool("docker", false, "run files and commands in a container")
+	dockerImage := flags.String("docker-image", env.DefaultDockerImage, "the container's image; only with --docker")
+	noNetwork := flags.Bool("no-network", false, "give the container no network; only with --docker")
+	ask := flags.String("ask", "dangerous", "ask before dangerous commands, or before all")
 	// Words after the prompt are most likely an unquoted rest of it; answering only the first word would mislead.
 	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
 		fmt.Fprintln(d.Stderr, usage)
@@ -89,14 +103,21 @@ func run(ctx context.Context, args []string, d deps) int {
 			sessionFlags++
 		}
 	}
+	askMode, askOK := askModes[*ask]
 	if (set["p"] && *prompt == "") || (interactive && set["mode"]) || (*mode != "text" && *mode != "json") ||
-		sessionFlags > 1 || (set["session"] && *sessionPath == "") {
+		sessionFlags > 1 || (set["session"] && *sessionPath == "") || !askOK ||
+		(!*docker && (set["docker-image"] || set["no-network"])) || *dockerImage == "" {
 		fmt.Fprintln(d.Stderr, usage)
 		return 2
 	}
 
-	s, err := newSession(d, sessionChoice{continueLast: *continueLast, path: *sessionPath, none: *noSession})
+	var container *env.DockerOptions
+	if *docker {
+		container = &env.DockerOptions{Image: *dockerImage, NoNetwork: *noNetwork}
+	}
+	s, closeEnv, err := newSession(ctx, d, sessionChoice{continueLast: *continueLast, path: *sessionPath, none: *noSession}, container, askMode)
 	if err == nil {
+		defer closeEnv()
 		switch {
 		case interactive:
 			err = modes.RunInteractive(ctx, s, modes.InteractiveOptions{In: d.Stdin, Out: d.Stdout, Interrupt: d.Interrupt})
@@ -120,32 +141,64 @@ type sessionChoice struct {
 	none         bool   // --no-session
 }
 
-func newSession(d deps, choice sessionChoice) (*harness.AgentSession, error) {
+// newSession builds the session in the current directory. container, when set, runs the
+// tools in a container instead of on this machine; closeEnv removes it and must be called
+// when err is nil.
+func newSession(ctx context.Context, d deps, choice sessionChoice, container *env.DockerOptions,
+	ask permissiongate.Mode) (s *harness.AgentSession, closeEnv func(), err error) {
 	cfg, err := ai.OpenAIConfigFromEnv(d.Getenv)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	cwd, err := d.Getwd()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	m, err := openSession(d, cwd, choice)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	local, err := env.NewLocal(cwd)
+	e, closeEnv, err := newEnv(ctx, cwd, container, d.Stderr)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return harness.CreateAgentSession(harness.SessionOptions{
+	s, err = harness.CreateAgentSession(harness.SessionOptions{
 		Cwd:            cwd,
 		Stream:         d.NewStream(cfg),
-		Tools:          tools.Coding(local),
+		Tools:          tools.Coding(e),
 		ContextCeiling: d.ContextCeiling,
 		Session:        m,
-		Extensions:     []harness.Extension{protectedpaths.New()},
-		Env:            local,
+		Extensions:     []harness.Extension{protectedpaths.New(), permissiongate.New(ask)},
+		Env:            e,
 	})
+	if err != nil {
+		closeEnv()
+		return nil, nil, err
+	}
+	return s, closeEnv, nil
+}
+
+// newEnv returns where the tools work: this machine, or a container with cwd mounted.
+func newEnv(ctx context.Context, cwd string, container *env.DockerOptions, stderr io.Writer) (env.ExecutionEnv, func(), error) {
+	if container == nil {
+		local, err := env.NewLocal(cwd)
+		if err != nil {
+			return nil, nil, err
+		}
+		return local, func() {}, nil
+	}
+	opts := *container
+	opts.HostDir = cwd
+	docker, err := env.StartDocker(ctx, opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	// A container left behind keeps running; failing to remove it is worth a line, not a failed run.
+	return docker, func() {
+		if err := docker.Close(); err != nil {
+			fmt.Fprintf(stderr, "warning: %v\n", err)
+		}
+	}, nil
 }
 
 // openSession finds the session file the flags name; without flags it is a new file.

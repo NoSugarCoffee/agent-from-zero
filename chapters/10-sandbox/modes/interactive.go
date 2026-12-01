@@ -39,10 +39,14 @@ const (
 // RunInteractive reads lines until the input ends or the user quits.
 //
 // One goroutine reads In, one listener forwards events and the bound UI forwards
-// notifications; all three only send into channels. Everything else, the "is a
-// run active" state and every write to Out, belongs to the loop below, so no two
-// decisions can race. A line starting with "!" runs as a shell command, which
-// counts as a run: lines typed meanwhile are steered and Ctrl+C aborts it.
+// notifications and questions; all three only send into channels. Everything
+// else, the "is a run active" state and every write to Out, belongs to the loop
+// below, so no two decisions can race. A line starting with "!" runs as a shell
+// command, which counts as a run: lines typed meanwhile are steered and Ctrl+C
+// aborts it.
+//
+// While a question from Confirm waits, the next line is its answer, not a steering
+// line. Ctrl+C answers it no and aborts the run; the end of the input answers it no.
 //
 // A second Interrupt while the first abort is still in progress returns at once:
 // it is the way out when a tool ignores cancellation. The run's goroutine is then
@@ -64,7 +68,8 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 	// Unbuffered for the same reason as events: a notification from a handler is
 	// shown before anything the run does after it.
 	notices := make(chan string)
-	s.BindUI(interactiveUI{notices: notices, returned: returned})
+	questions := make(chan question)
+	s.BindUI(interactiveUI{notices: notices, questions: questions, returned: returned})
 	defer s.BindUI(nil)
 
 	lines := make(chan string)
@@ -92,7 +97,16 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 	// aborting: the active run was told to stop and has not ended yet.
 	// stopping: return as soon as it has.
 	aborting, stopping := false, false
+	// waiting is the question of the active run that has not been answered yet.
+	var waiting *question
+	answer := func(yes bool) {
+		if waiting != nil {
+			waiting.answer <- yes
+			waiting = nil
+		}
+	}
 	abort := func() {
+		answer(false)
 		aborting = true
 		s.Abort()
 		cancelRun()
@@ -105,6 +119,10 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 		case line := <-lines:
 			// The user's Enter has moved the terminal to a new line.
 			out.midLine = false
+			if waiting != nil {
+				answer(isYes(line))
+				continue
+			}
 			// Stray spaces around /tree or /branch must not send it to the model as a prompt.
 			command := strings.TrimSpace(line)
 			switch {
@@ -149,6 +167,8 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 
 		case err := <-inputEnded:
 			inputOpen = false
+			// Nobody is left to answer.
+			answer(false)
 			if err != nil {
 				inputErr = fmt.Errorf("read input: %w", err)
 			}
@@ -177,8 +197,19 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 		case notice := <-notices:
 			out.line("[通知] " + notice)
 
+		case q := <-questions:
+			// A question asked while the run is stopping, or with no input left, gets no at once.
+			if aborting || !inputOpen {
+				q.answer <- false
+				continue
+			}
+			out.question(q.title, q.message)
+			waiting = &q
+
 		case result := <-runDone:
 			running, aborting = false, false
+			// A question whose Confirm gave up on a cancelled ctx was never answered.
+			waiting = nil
 			cancelRun()
 			err := result.err
 			if result.bash != nil {
@@ -227,10 +258,18 @@ func runBash(s *harness.AgentSession, command string) func(context.Context) runR
 	}
 }
 
-// interactiveUI hands notifications to the main loop, which owns Out.
+// interactiveUI hands notifications and questions to the main loop, which owns Out and In.
 type interactiveUI struct {
-	notices  chan<- string
-	returned <-chan struct{}
+	notices   chan<- string
+	questions chan<- question
+	returned  <-chan struct{}
+}
+
+// question is a Confirm waiting for the main loop. answer has room for one value,
+// so the loop never blocks on a Confirm that has stopped listening.
+type question struct {
+	title, message string
+	answer         chan bool
 }
 
 // Notify waits until the main loop has taken message; after RunInteractive returned it drops it.
@@ -239,6 +278,33 @@ func (u interactiveUI) Notify(message string) {
 	case u.notices <- message:
 	case <-u.returned:
 	}
+}
+
+// Confirm waits until the main loop has an answer. It answers false when ctx is cancelled
+// first or RunInteractive has returned.
+func (u interactiveUI) Confirm(ctx context.Context, title, message string) bool {
+	q := question{title: title, message: message, answer: make(chan bool, 1)}
+	select {
+	case u.questions <- q:
+	case <-ctx.Done():
+		return false
+	case <-u.returned:
+		return false
+	}
+	select {
+	case yes := <-q.answer:
+		return yes
+	case <-ctx.Done():
+		return false
+	case <-u.returned:
+		return false
+	}
+}
+
+// isYes reports whether an answer to a question means yes.
+func isYes(line string) bool {
+	answer := strings.ToLower(strings.TrimSpace(line))
+	return answer == "y" || answer == "yes"
 }
 
 // isExtensionCommand reports whether Prompt runs line as a registered command
@@ -353,6 +419,16 @@ func (d *display) event(e agent.AgentEvent) {
 		}
 		d.line(tag + resultSummary(e.Result.Text))
 	}
+}
+
+// question asks a yes/no question. The answer is typed on the last line, so that line is left open.
+func (d *display) question(title, message string) {
+	d.line("[确认] " + title)
+	for _, line := range strings.Split(strings.TrimSuffix(message, "\n"), "\n") {
+		d.line("  " + line)
+	}
+	io.WriteString(d.w, "  (y/N) ")
+	d.midLine = true
 }
 
 // bash shows what a shell command printed and, when it finished on its own, a non-zero exit code.

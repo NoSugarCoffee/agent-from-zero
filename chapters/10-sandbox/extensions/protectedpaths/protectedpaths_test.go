@@ -130,6 +130,8 @@ func (u *recordingUI) Notify(message string) {
 	u.notices = append(u.notices, message)
 }
 
+func (u *recordingUI) Confirm(context.Context, string, string) bool { return false }
+
 func TestProtectedPathsNotifiesOnlyWithUI(t *testing.T) {
 	faux := ai.NewFaux(
 		ai.FauxMessage(writeCall("call_1", ".env")),

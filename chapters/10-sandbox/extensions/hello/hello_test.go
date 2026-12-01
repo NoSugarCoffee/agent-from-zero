@@ -23,6 +23,8 @@ func (u *recordingUI) Notify(message string) {
 	u.notices = append(u.notices, message)
 }
 
+func (u *recordingUI) Confirm(context.Context, string, string) bool { return false }
+
 func TestHelloToolAndCommand(t *testing.T) {
 	dir := t.TempDir()
 	faux := ai.NewFaux(
