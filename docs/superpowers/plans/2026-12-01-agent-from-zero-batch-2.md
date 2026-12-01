@@ -107,6 +107,8 @@ type Truncation struct {
 	TotalLines int
 	FirstLine  int // 0 when nothing was kept
 	LastLine   int
+	// PartialLine reports that the only kept line was cut inside it.
+	PartialLine bool
 }
 
 // TruncateHead keeps whole lines from the start until either limit would be exceeded.
@@ -157,7 +159,9 @@ func Coding(root string) []agent.Tool  // tools/coding.go
   - `bash`：`Execute a bash command in the working directory. Returns stdout and stderr together, limited to the last 2000 lines or 50KB. Optionally give a timeout in seconds.`
   - `edit`：`Edit a file by replacing exact text. oldText must match exactly one place in the file.`
   - `write`：`Write content to a file. Creates the file and its parent directories if needed, and overwrites it if it exists.`
-- 截断的规则：行以 `\n` 分隔，结尾的 `\n` 不算多出一个空行（`"a\nb\n"` 是 2 行）。只保留完整的行。唯一的例外是连一行都放不下的时候：`TruncateHead` 保留第一行开头不超过 `maxBytes` 的部分，`TruncateTail` 保留最后一行结尾不超过 `maxBytes` 的部分，两者都切在字符边界上。
+- 一行被从中间切开时要告诉模型，不然它会把半行当成整行。`read` 在文字后加一个空行和 `[Line 3 is longer than 50KB; only its first 50KB is shown. Use bash to read the rest of it.]`，后面还有行时 `[Showing lines …]` 那一行紧跟在它下面。`bash` 的提示是 `[The last line of the output is longer than 50KB; only its end is shown.]`，放在 `[Showing lines …]` 的位置，两条都有时它在后。
+- 上限不是正数时两个截断函数什么都不保留。
+- 截断的规则：行以 `\n` 分隔，结尾的 `\n` 不算多出一个空行（`"a\nb\n"` 是 2 行）。只保留完整的行。唯一的例外是连一行都放不下的时候：`TruncateHead` 保留第一行开头不超过 `maxBytes` 的部分，`TruncateTail` 保留最后一行结尾不超过 `maxBytes` 的部分，两者都切在字符边界上。这时 `PartialLine` 为真。
 - `RunCommand` 的规则：标准输入是空的；标准输出和标准错误写进同一个有上限的缓冲区，缓冲区只留最后 `2 * MaxBytes` 字节，同时数经过的换行；命令在自己的进程组里运行，`ctx` 取消或超时时对整个进程组发 `SIGKILL`；bash 退出后最多再等 1 秒让管道读完，然后返回。
 
 - [ ] **Step 1: 拷贝上一章，删掉 `README.md`、`diagram/`、`illustration/`，写失败的测试。**
