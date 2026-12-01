@@ -58,7 +58,7 @@ func run(interactive, docker bool) error {
 		return err
 	}
 	// Longest first: project's path starts with the temp directory's.
-	paths := strings.NewReplacer(project, "/work", dir, "")
+	paths := strings.NewReplacer(project, "/work", dir+"/", "/", dir, "/")
 	switch {
 	case interactive:
 		return runInteractive(project)
@@ -149,7 +149,11 @@ func runDocker(project string, paths *strings.Replacer) error {
 	if err != nil {
 		return err
 	}
-	defer docker.Close()
+	defer func() {
+		if err := docker.Close(); err != nil {
+			fmt.Fprintln(os.Stderr, "warning:", err)
+		}
+	}()
 	// Some Docker hosts share only some host directories; for the others the container gets an empty one.
 	if err := os.WriteFile(filepath.Join(project, ".probe"), nil, 0o644); err != nil {
 		return err

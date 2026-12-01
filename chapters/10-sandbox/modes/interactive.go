@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"afz/agent"
@@ -69,7 +70,7 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 	// shown before anything the run does after it.
 	notices := make(chan string)
 	questions := make(chan question)
-	s.BindUI(interactiveUI{notices: notices, questions: questions, returned: returned})
+	s.BindUI(interactiveUI{notices: notices, questions: questions, asking: &sync.Mutex{}, returned: returned})
 	defer s.BindUI(nil)
 
 	lines := make(chan string)
@@ -262,7 +263,9 @@ func runBash(s *harness.AgentSession, command string) func(context.Context) runR
 type interactiveUI struct {
 	notices   chan<- string
 	questions chan<- question
-	returned  <-chan struct{}
+	// asking lets one Confirm at a time reach the loop, which holds only one waiting question.
+	asking   *sync.Mutex
+	returned <-chan struct{}
 }
 
 // question is a Confirm waiting for the main loop. answer has room for one value,
@@ -280,9 +283,11 @@ func (u interactiveUI) Notify(message string) {
 	}
 }
 
-// Confirm waits until the main loop has an answer. It answers false when ctx is cancelled
-// first or RunInteractive has returned.
+// Confirm waits until the main loop has an answer; concurrent calls take turns. It answers
+// false when ctx is cancelled first or RunInteractive has returned.
 func (u interactiveUI) Confirm(ctx context.Context, title, message string) bool {
+	u.asking.Lock()
+	defer u.asking.Unlock()
 	q := question{title: title, message: message, answer: make(chan bool, 1)}
 	select {
 	case u.questions <- q:

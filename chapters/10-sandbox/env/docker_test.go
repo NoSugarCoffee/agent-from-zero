@@ -3,10 +3,13 @@ package env_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -190,16 +193,98 @@ func TestDockerCloseRemovesTheContainer(t *testing.T) {
 }
 
 func TestStartDockerReportsABadImage(t *testing.T) {
-	testImage(t)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	d, err := env.StartDocker(ctx, env.DockerOptions{Image: "afz-no-such-image:0", HostDir: t.TempDir()})
+	if !env.DockerAvailable(ctx) {
+		t.Skip("docker cannot reach a daemon")
+	}
+	// Upper case is not allowed in a repository name, so docker refuses it before looking it up
+	// in a registry: the test stays offline.
+	d, err := env.StartDocker(ctx, env.DockerOptions{Image: "afz-NO-such-image:0", HostDir: t.TempDir()})
 	if err == nil {
 		d.Close()
-		t.Fatal("StartDocker returned no error for an image that does not exist")
+		t.Fatal("StartDocker returned no error for an invalid image reference")
 	}
-	// Docker prints this line before it tries to pull; whatever the pull says next, it is there.
-	if !strings.Contains(err.Error(), "Unable to find image 'afz-no-such-image:0' locally") {
+	if !strings.Contains(err.Error(), "invalid reference format") {
 		t.Errorf("StartDocker returned %q, want docker's message about the image", err)
 	}
+}
+
+// ctrlCHelperDir names the host directory TestHelperCtrlC works in; it is set only in the helper process.
+const ctrlCHelperDir = "AFZ_CTRL_C_HOST_DIR"
+
+func TestDockerCtrlCLeavesNoProcessBehind(t *testing.T) {
+	image := testImage(t)
+	// startDocker checks that the Docker host shares the directory; the helper starts its own container on it.
+	_, hostDir, _ := startDocker(t, false)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperCtrlC$", "-test.v")
+	cmd.Env = append(os.Environ(), ctrlCHelperDir+"="+hostDir, "AFZ_TEST_DOCKER_IMAGE="+image)
+	// Its own process group, like the foreground job of a terminal: the helper's Ctrl+C reaches
+	// that whole group and nothing of this test.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the helper failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "process: gone") {
+		t.Errorf("after Ctrl+C the command's process is not gone; helper output:\n%s", out)
+	}
+}
+
+// TestHelperCtrlC is the process TestDockerCtrlCLeavesNoProcessBehind starts. It does what afz
+// does: Ctrl+C cancels the context of the running command. The Ctrl+C itself is a SIGINT to
+// the helper's whole process group, as a terminal sends it.
+func TestHelperCtrlC(t *testing.T) {
+	hostDir := os.Getenv(ctrlCHelperDir)
+	if hostDir == "" {
+		t.Skip("runs only as the helper process of TestDockerCtrlCLeavesNoProcessBehind")
+	}
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
+	d, err := env.StartDocker(context.Background(), env.DockerOptions{Image: os.Getenv("AFZ_TEST_DOCKER_IMAGE"), HostDir: hostDir})
+	if err != nil {
+		t.Fatalf("StartDocker returned %v", err)
+	}
+	t.Cleanup(func() { d.Close() })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		<-interrupts
+		// Late on purpose: a docker client the SIGINT reached dies at once, and a cancel that
+		// came first would hide that, as it may by luck in afz.
+		time.Sleep(500 * time.Millisecond)
+		cancel()
+	}()
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.Exec(ctx, "echo $$ > pid; exec sleep 300", 0)
+		done <- err
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if data, err := os.ReadFile(filepath.Join(hostDir, "pid")); err == nil && len(data) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the command did not write its pid within 10 seconds")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := syscall.Kill(0, syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Logf("Exec returned %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Exec did not return within 10 seconds of Ctrl+C")
+	}
+	r := execOK(t, d, "kill -0 $(cat pid) 2>/dev/null && echo alive || echo gone")
+	fmt.Printf("process: %s", r.Output)
 }

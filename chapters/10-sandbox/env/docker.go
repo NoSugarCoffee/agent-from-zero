@@ -3,6 +3,8 @@ package env
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -44,7 +47,7 @@ type Docker struct {
 // DockerAvailable reports whether the docker command can reach a daemon.
 func DockerAvailable(ctx context.Context) bool {
 	// `docker version` exits non-zero when the client runs but no daemon answers.
-	return exec.CommandContext(ctx, "docker", "version", "--format", "{{.Server.Version}}").Run() == nil
+	return dockerCommand(ctx, "version", "--format", "{{.Server.Version}}").Run() == nil
 }
 
 // StartDocker starts the container. It stays up until Close.
@@ -65,14 +68,26 @@ func StartDocker(ctx context.Context, opts DockerOptions) (*Docker, error) {
 	} else if !info.IsDir() {
 		return nil, fmt.Errorf("env: HostDir %s is not a directory; give the directory the agent works in", hostDir)
 	}
+	// Named before it exists: when docker run fails or ctx ends halfway, the container may
+	// already be there, and the name is the only handle to remove it by.
+	suffix := make([]byte, 6)
+	if _, err := rand.Read(suffix); err != nil {
+		return nil, fmt.Errorf("env: name the container: %w", err)
+	}
+	name := "afz-" + hex.EncodeToString(suffix)
 	// The host user's ids, so files the agent writes into the mount belong to the user, not to root.
-	args := []string{"run", "-d", "--rm", "--init", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())}
+	args := []string{"run", "-d", "--rm", "--init", "--name", name, "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())}
 	if opts.NoNetwork {
 		args = append(args, "--network", "none")
 	}
 	args = append(args, "-v", hostDir+":"+dockerWorkdir, "-w", dockerWorkdir, opts.Image, "sleep", "infinity")
 	out, err := runDocker(ctx, nil, args...)
 	if err != nil {
+		// Its own context: ctx may be the reason docker run failed. "No such container" is
+		// the usual answer and means there is nothing to clean up.
+		removeCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		_, _ = runDocker(removeCtx, nil, "rm", "-f", name)
 		return nil, fmt.Errorf("env: start a container from %s: %w", opts.Image, err)
 	}
 	return &Docker{id: strings.TrimSpace(string(out))}, nil
@@ -123,7 +138,8 @@ func (d *Docker) WriteFile(ctx context.Context, path string, data []byte) error 
 const groupScript = `echo $$ > "$2"; bash -c "$1"; status=$?; rm -f "$2"; exit $status`
 
 // Exec runs `bash -c command` in /workspace inside the container and waits for it.
-// Output limits, TotalLines, timeout and abort mean the same as for Local.Exec.
+// Output limits, TotalLines, timeout and abort mean the same as for Local.Exec. The error is
+// also non-nil when an aborted or timed-out command could not be killed in the container.
 func (d *Docker) Exec(ctx context.Context, command string, timeout time.Duration) (ExecResult, error) {
 	runCtx := ctx
 	if timeout > 0 {
@@ -135,14 +151,19 @@ func (d *Docker) Exec(ctx context.Context, command string, timeout time.Duration
 	pidFile := fmt.Sprintf("/tmp/afz-exec-%d.pid", d.execs.Add(1))
 	output := &tailBuffer{limit: KeptOutputBytes}
 	// setsid -w waits for the command when setsid has to fork, so docker exec ends with it.
-	cmd := exec.CommandContext(runCtx, "docker", "exec", "-w", dockerWorkdir, d.id,
+	cmd := dockerCommand(runCtx, "exec", "-w", dockerWorkdir, d.id,
 		"setsid", "-w", "bash", "-c", groupScript, "bash", command, pidFile)
 	// One writer for both streams makes exec use a single pipe, so lines keep their arrival order.
 	cmd.Stdout = output
 	cmd.Stderr = output
 	// Killing the docker client on the host leaves the command running in the container,
-	// so the cancel first kills the command's process group in there.
-	cmd.Cancel = func() error { return errors.Join(d.killGroup(pidFile), cmd.Process.Kill()) }
+	// so the cancel first kills the command's process group in there. Wait returns only
+	// after Cancel has, so killErr is safe to read then.
+	var killErr error
+	cmd.Cancel = func() error {
+		killErr = d.killGroup(pidFile)
+		return cmd.Process.Kill()
+	}
 	// A background child keeps the pipe open after bash exits; do not wait for it forever.
 	cmd.WaitDelay = time.Second
 
@@ -163,12 +184,21 @@ func (d *Docker) Exec(ctx context.Context, command string, timeout time.Duration
 	if result.Aborted || result.TimedOut {
 		result.ExitCode = -1
 	}
+	// A command left running would go on changing files after the model was told it stopped.
+	if killErr != nil {
+		return result, killErr
+	}
 	return result, nil
 }
 
 // killScript kills the process group whose pid is in the file $1. A cancel can come before
-// the command has written the file, so it waits up to two seconds for it.
-const killScript = `for i in $(seq 20); do if [ -s "$1" ]; then kill -KILL -- "-$(cat "$1")"; rm -f "$1"; exit; fi; sleep 0.1; done`
+// the command has written the file, so it waits up to two seconds for it and fails after.
+// Known gaps: a docker exec slower than that to start runs its command after the kill gave
+// up; a command that deletes the file in /tmp cannot be killed; and the command finishing
+// just as the cancel comes removes the file too, which reports a failed kill for a command
+// that is already gone.
+const killScript = `for i in $(seq 20); do if [ -s "$1" ]; then kill -KILL -- "-$(cat "$1")"; rm -f "$1"; exit; fi; sleep 0.1; done
+echo "no pid file $1 after 2 seconds; the command may still be running" >&2; exit 1`
 
 // killGroup kills, inside the container, every process the command of pidFile started.
 func (d *Docker) killGroup(pidFile string) error {
@@ -181,11 +211,20 @@ func (d *Docker) killGroup(pidFile string) error {
 	return nil
 }
 
+// dockerCommand prepares a docker client in a process group of its own. A Ctrl+C in the
+// terminal reaches the whole foreground group; a client it killed would leave its command
+// running in the container, out of reach of the kill that the cancelled ctx triggers.
+func dockerCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	return cmd
+}
+
 // runDocker runs the docker command and returns its stdout. Its error carries docker's stderr,
 // which says what went wrong far better than an exit code.
 func runDocker(ctx context.Context, stdin io.Reader, args ...string) ([]byte, error) {
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd := dockerCommand(ctx, args...)
 	cmd.Stdin = stdin
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

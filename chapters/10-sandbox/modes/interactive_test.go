@@ -814,3 +814,40 @@ func TestInteractiveConfirmAtEOFMeansNo(t *testing.T) {
 		t.Errorf("Out lacks the answer after the blocked call:\n%s", r.out.String())
 	}
 }
+
+func TestInteractiveConfirmQuestionsTakeTurns(t *testing.T) {
+	// Two goroutines ask at once; each must get its own answer, one question at a time.
+	answers := make(chan bool, 2)
+	s := extensionSession(t, ai.NewFaux().Stream, func(api *harness.ExtensionAPI) {
+		api.RegisterCommand(harness.Command{Name: "ask", Description: "Ask twice at once.",
+			Run: func(ctx context.Context, args string, ec harness.ExtensionContext) error {
+				var wg sync.WaitGroup
+				for range 2 {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						answers <- ec.UI.Confirm(ctx, "可以吗？", "同时问")
+					}()
+				}
+				wg.Wait()
+				return nil
+			}})
+	})
+	r := startInteractive(t, context.Background(), s)
+	r.write("/ask\n")
+	at := r.waitOutput("(y/N) ", 0)
+	// Time for the other goroutine to ask too; its question must wait for this answer.
+	time.Sleep(50 * time.Millisecond)
+	if n := strings.Count(r.out.String(), "(y/N) "); n != 1 {
+		r.fail("%d questions are open at once, want 1", n)
+	}
+	r.write("y\n")
+	at = r.waitOutput("(y/N) ", at)
+	r.write("n\n")
+	r.waitOutput("> ", at)
+	r.closeInput()
+	r.waitNil()
+	if got := []bool{<-answers, <-answers}; got[0] == got[1] {
+		t.Errorf("the two questions were answered %v, want one yes and one no", got)
+	}
+}
