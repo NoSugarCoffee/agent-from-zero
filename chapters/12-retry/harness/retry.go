@@ -1,0 +1,174 @@
+package harness
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"afz/agent"
+	"afz/ai"
+)
+
+// RetrySettings decides how a session sends a failed request again.
+type RetrySettings struct {
+	MaxRetries int           // 0 turns automatic retry off
+	BaseDelay  time.Duration // the first wait; each next one doubles
+	MaxDelay   time.Duration // a wait longer than this ends the retries instead; 0 means no limit
+	// Sleep waits d or until ctx is done. nil means a real timer. Demos and tests replace it.
+	Sleep func(ctx context.Context, d time.Duration) error
+}
+
+// DefaultRetrySettings are pi's defaults.
+var DefaultRetrySettings = RetrySettings{MaxRetries: 3, BaseDelay: 2 * time.Second, MaxDelay: 60 * time.Second}
+
+// AutoRetryStartEvent is "auto_retry_start": a request failed in a way worth repeating, and the
+// session waits Delay before attempt Attempt of MaxAttempts. AgentSession sends it; the loop never does.
+type AutoRetryStartEvent struct {
+	Attempt, MaxAttempts int
+	Delay                time.Duration
+	ErrorMessage         string
+}
+
+// Type returns "auto_retry_start".
+func (AutoRetryStartEvent) Type() string { return "auto_retry_start" }
+
+// AutoRetryEndEvent is "auto_retry_end": the retries that started with auto_retry_start are over.
+// Attempt is how many were made; FinalError is set when they did not succeed.
+type AutoRetryEndEvent struct {
+	Success    bool
+	Attempt    int
+	FinalError string
+}
+
+// Type returns "auto_retry_end".
+func (AutoRetryEndEvent) Type() string { return "auto_retry_end" }
+
+// retryCancelled is the FinalError of retries that Abort or a cancelled ctx stopped.
+const retryCancelled = "retry cancelled"
+
+// recoverFromFailure runs after a run of Prompt or Continue. While the transcript ends in a failed
+// answer, it compacts once for a context overflow and waits and retries for a retryable error;
+// any other failure stays as it is. aborted is the abort signal taken before the run, so an
+// Abort that comes while the run ends, before the wait has begun, still stops the retries.
+func (s *AgentSession) recoverFromFailure(ctx context.Context, aborted <-chan struct{}) error {
+	// One context for the whole recovery, ended by Abort too: after the run the Agent is idle,
+	// and its own Abort would reach neither the wait nor a compaction.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// An Abort that already came cancels now, not whenever the goroutine below gets to run.
+	select {
+	case <-aborted:
+		cancel()
+	default:
+	}
+	go func() {
+		select {
+		case <-aborted:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
+	attempt := 0 // retries started so far
+	compacted := false
+	for {
+		last, failed := lastFailure(s.agent.Messages())
+		switch {
+		case !failed:
+			if attempt > 0 {
+				s.emit(AutoRetryEndEvent{Success: true, Attempt: attempt})
+			}
+			return nil
+		case ai.IsContextOverflow(last):
+			// A second overflow right after compacting means the newest turn alone is too big.
+			if compacted || !s.compactForOverflow(ctx) {
+				s.endRetries(attempt, last.ErrorMessage)
+				return nil
+			}
+			compacted = true
+		case ai.IsRetryable(last) && attempt < s.retry.MaxRetries:
+			delay := retryDelay(s.retry.BaseDelay, attempt+1)
+			if s.retry.MaxDelay > 0 && delay > s.retry.MaxDelay {
+				s.endRetries(attempt, last.ErrorMessage)
+				return nil
+			}
+			attempt++
+			s.emit(AutoRetryStartEvent{Attempt: attempt, MaxAttempts: s.retry.MaxRetries, Delay: delay, ErrorMessage: last.ErrorMessage})
+			if !s.waitToRetry(ctx, delay) {
+				s.emit(AutoRetryEndEvent{Success: false, Attempt: attempt, FinalError: retryCancelled})
+				return nil
+			}
+		default:
+			s.endRetries(attempt, last.ErrorMessage)
+			return nil
+		}
+		// A new run on the same path: saved like any other, and the failed answer before it is
+		// left out of the request by the model layer.
+		if err := s.finishRun(s.agent.Retry(ctx)); err != nil {
+			return err
+		}
+	}
+}
+
+// lastFailure returns the last message when it is an assistant message that ended in error.
+func lastFailure(messages []agent.AgentMessage) (ai.AssistantMessage, bool) {
+	if len(messages) == 0 {
+		return ai.AssistantMessage{}, false
+	}
+	last, ok := messages[len(messages)-1].(ai.AssistantMessage)
+	return last, ok && last.StopReason == ai.StopReasonError
+}
+
+// endRetries reports retries that gave up; without any started there is nothing to end.
+func (s *AgentSession) endRetries(attempt int, finalError string) {
+	if attempt > 0 {
+		s.emit(AutoRetryEndEvent{Success: false, Attempt: attempt, FinalError: finalError})
+	}
+}
+
+// retryDelay is base * 2^(attempt-1).
+func retryDelay(base time.Duration, attempt int) time.Duration {
+	// The cap keeps the shift from overflowing; such a wait is past any MaxDelay anyway.
+	return base << min(attempt-1, 30)
+}
+
+// waitToRetry waits d and reports whether the retry should go ahead.
+func (s *AgentSession) waitToRetry(ctx context.Context, d time.Duration) bool {
+	// Checked first: a replaced Sleep may not look at ctx, and an Abort may already have come.
+	if ctx.Err() != nil {
+		return false
+	}
+	sleep := s.retry.Sleep
+	if sleep == nil {
+		sleep = sleepTimer
+	}
+	return sleep(ctx, d) == nil && ctx.Err() == nil
+}
+
+// sleepTimer waits d or until ctx is done.
+func sleepTimer(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// compactForOverflow compacts after the model said the request did not fit, and reports whether
+// the context is now smaller. A failure is reported like one before a run; a cancellation is not.
+func (s *AgentSession) compactForOverflow(ctx context.Context) bool {
+	if s.compaction.ContextWindow <= 0 {
+		return false
+	}
+	_, err := s.compact(ctx, "", CompactionOverflow)
+	switch {
+	case err == nil:
+		return true
+	case ctx.Err() == nil && !errors.Is(err, ErrNothingToCompact):
+		s.emit(CompactionFailedEvent{Error: err.Error()})
+	}
+	return false
+}
