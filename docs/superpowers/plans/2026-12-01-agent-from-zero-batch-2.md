@@ -349,7 +349,8 @@ Project-specific instructions and guidelines:
   - 规则的第一条只在有 `read` 工具时出现，第二条只在 `edit` 和 `write` 都有时出现，后两条总是出现。
   - `<project_context>` 只在有说明文件时出现，文件按 `LoadContextFiles` 给的顺序排，文件内容去掉结尾的空白。
 - `LoadContextFiles`：每个目录只认 `AGENTS.md` 这一个名字；目录里没有就跳过；有但读不出来就返回错误，写明路径。
-- `CreateAgentSession`：`Cwd` 为空或不是目录、`Stream` 为 nil 时返回错误，文字写明缺的是哪一项。
+- `CreateAgentSession`：`Cwd` 为空或不是目录、`Stream` 为 nil 时返回错误，文字写明缺的是哪一项。相对的 `Cwd` 先转成绝对路径。
+- `LoadContextFiles` 比较 `cwd` 和 `ceiling` 之前先解析两者的符号链接。
 - `RunPrint` 返回的错误文字：出错和中断用那条助手消息的 `ErrorMessage`；被截断是 `the answer was cut off by the model's output limit`。
 - `cmd/afz/main.go`：`main` 只做接线，逻辑在一个可测的函数里。
 
@@ -368,7 +369,7 @@ func run(ctx context.Context, args []string, d deps) int
 ```
 
   - `afz -p "提示词"`：环境变量经 `ai.OpenAIConfigFromEnv` 读出，在当前目录创建会话，工具是 `tools.Coding(当前目录)`，交给 `RunPrint`。成功时退出码 0。
-  - 没有 `-p`：向标准错误打印 `usage: afz -p "prompt"`，退出码 2。
+  - 没有 `-p`，或者 `-p` 之外还有多余的参数：向标准错误打印 `usage: afz -p "prompt"`，退出码 2。
   - 环境变量缺失、会话创建失败、`RunPrint` 返回错误：向标准错误打印 `error: <原因>`，退出码 1。
   - `main` 用 `signal.NotifyContext` 把 Ctrl+C 变成 `ctx` 的取消。
 
@@ -426,7 +427,7 @@ func TestRunReportsMissingEnv(t *testing.T)          // 退出码 1，Stderr 提
 
 - [ ] **Step 5: 重写 `demo/main.go`。** 去掉 `--real`。在临时目录里放 `AGENTS.md`（内容 `用中文回答。`）和 `hello.sh`（内容 `echo hello`），`ContextCeiling` 设成这个临时目录。输出里临时目录的路径一律替换成 `/work`。三段：
   - `== 系统提示词 ==`：打印 `s.SystemPrompt()`。
-  - `== 改一个文件，再运行它 ==`：`TestAgentSessionEditsAndRunsAFile` 的那个脚本，事件的打印格式沿用第 5 章的 demo；最后打印 `hello.sh` 的内容。
+  - `== 改一个文件，再运行它 ==`：`TestAgentSessionEditsAndRunsAFile` 的那个脚本。工具开始时打印一行 `[工具] <名字> <模型发来的参数原文>`，工具结束时打印一行 `[结果] <结果的第一行>`（出错时是 `[出错] `，后面还有行就加 `…`），助手消息有文字时打印一行 `[回答] <文字>`；最后打印 `hello.sh` 的内容。
   - `== 一次性输出 ==`：另一个会话，`RunPrint` 把答案写到标准输出。
 
 - [ ] **Step 6: 提交。**
