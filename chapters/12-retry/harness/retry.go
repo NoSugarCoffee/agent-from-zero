@@ -46,7 +46,8 @@ func (AutoRetryEndEvent) Type() string { return "auto_retry_end" }
 // retryCancelled is the FinalError of retries that Abort or a cancelled ctx stopped.
 const retryCancelled = "retry cancelled"
 
-// retryPreempted is the FinalError of retries given up because another run started during the wait.
+// retryPreempted is the FinalError of retries given up because another run started during the wait
+// or the overflow compaction.
 const retryPreempted = "retry cancelled: another run started"
 
 // recoverFromFailure runs after a run of Prompt or Continue. While the transcript ends in a failed
@@ -75,7 +76,13 @@ func (s *AgentSession) recoverFromFailure(ctx context.Context, aborted <-chan st
 	attempt := 0 // retries started so far
 	compacted := false
 	for {
-		last, failed := lastFailure(s.agent.Messages())
+		messages := s.agent.Messages()
+		// The Agent is idle during the wait and the compaction, which take seconds, so a Prompt may
+		// start, and even finish, a run meanwhile. Whatever it added follows the failed answer, and
+		// retrying after it would answer the wrong turn, or retry a failure that run's own Prompt
+		// is already recovering.
+		here := position{leaf: s.session.LeafID(), messages: len(messages)}
+		last, failed := lastFailure(messages)
 		switch {
 		case !failed:
 			if attempt > 0 {
@@ -89,11 +96,21 @@ func (s *AgentSession) recoverFromFailure(ctx context.Context, aborted <-chan st
 			return nil
 		case ai.IsContextOverflow(last):
 			// A second overflow right after compacting means the newest turn alone is too big.
-			if compacted || !s.compactForOverflow(ctx) {
+			if compacted {
 				s.endRetries(attempt, last.ErrorMessage)
 				return nil
 			}
 			compacted = true
+			switch s.compactForOverflow(ctx, here) {
+			case overflowPreempted:
+				s.endRetries(attempt, retryPreempted)
+				return nil
+			case overflowNotCompacted:
+				s.endRetries(attempt, last.ErrorMessage)
+				return nil
+			}
+			// The compaction moved the leaf and replaced the transcript; that is the new place to hold.
+			here = position{leaf: s.session.LeafID(), messages: len(s.agent.Messages())}
 		case ai.IsRetryable(last) && attempt < s.retry.MaxRetries:
 			delay := retryDelay(s.retry.BaseDelay, attempt+1)
 			if s.retry.MaxDelay > 0 && delay > s.retry.MaxDelay {
@@ -110,11 +127,14 @@ func (s *AgentSession) recoverFromFailure(ctx context.Context, aborted <-chan st
 			s.endRetries(attempt, last.ErrorMessage)
 			return nil
 		}
+		if s.moved(here) {
+			s.endRetries(attempt, retryPreempted)
+			return nil
+		}
 		// A new run on the same path: saved like any other, and the failed answer before it is
 		// left out of the request by the model layer.
 		err := s.agent.Retry(ctx)
-		// The Agent is idle during the wait, so a Prompt may have started a run meanwhile; its
-		// messages now follow the failed answer, and retrying after them would answer the wrong turn.
+		// A run that started right after the check above.
 		if errors.Is(err, agent.ErrBusy) {
 			s.endRetries(attempt, retryPreempted)
 			return nil
@@ -123,6 +143,18 @@ func (s *AgentSession) recoverFromFailure(ctx context.Context, aborted <-chan st
 			return err
 		}
 	}
+}
+
+// position is where the session stood when recovery last looked. A run moves both: the leaf with
+// every saved message, the transcript length even when a save failed.
+type position struct {
+	leaf     string
+	messages int
+}
+
+// moved reports whether another run is active, or has run, since here was taken.
+func (s *AgentSession) moved(here position) bool {
+	return s.agent.IsStreaming() || s.session.LeafID() != here.leaf || len(s.agent.Messages()) != here.messages
 }
 
 // lastFailure returns the last message when it is an assistant message, and reports whether it ended in error.
@@ -172,18 +204,30 @@ func sleepTimer(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// compactForOverflow compacts after the model said the request did not fit, and reports whether
-// the context is now smaller. A failure is reported like one before a run; a cancellation is not.
-func (s *AgentSession) compactForOverflow(ctx context.Context) bool {
+// overflowOutcome is how compactForOverflow ended.
+type overflowOutcome int
+
+const (
+	overflowCompacted    overflowOutcome = iota // the context is smaller; retry
+	overflowNotCompacted                        // off, nothing to compact, failed or cancelled
+	overflowPreempted                           // another run took over the session meanwhile
+)
+
+// compactForOverflow compacts after the model said the request did not fit; here is where the
+// session stood before. A failure is reported like one before a run; a cancellation is not, and
+// neither is the failure of a compaction that another run overtook: that run is no failure.
+func (s *AgentSession) compactForOverflow(ctx context.Context, here position) overflowOutcome {
 	if s.compaction.ContextWindow <= 0 {
-		return false
+		return overflowNotCompacted
 	}
 	_, err := s.compact(ctx, "", CompactionOverflow)
 	switch {
 	case err == nil:
-		return true
+		return overflowCompacted
+	case s.moved(here) || errors.Is(err, agent.ErrBusy):
+		return overflowPreempted
 	case ctx.Err() == nil && !errors.Is(err, ErrNothingToCompact):
 		s.emit(CompactionFailedEvent{Error: err.Error()})
 	}
-	return false
+	return overflowNotCompacted
 }

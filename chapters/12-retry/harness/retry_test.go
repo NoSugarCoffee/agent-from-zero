@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -528,5 +529,105 @@ func TestAgentSessionPromptDuringTheWaitPreemptsTheRetry(t *testing.T) {
 	}
 	if n := len(faux.Calls()); n != 2 {
 		t.Errorf("model was called %d times, want 2: the failed request and the second prompt", n)
+	}
+}
+
+// A second Prompt that starts and finishes during the wait takes over: the first gives up, and
+// does not retry a failure of the second run that the second Prompt recovers itself.
+func TestAgentSessionPromptFinishedDuringTheWaitPreemptsTheRetry(t *testing.T) {
+	for name, c := range map[string]struct {
+		script    []ai.AssistantMessage
+		calls     int
+		lastText  string
+		secondEnd string
+	}{
+		"second run answers": {
+			script: []ai.AssistantMessage{failure("openai: HTTP 503: a"), answer("第二问的回答")},
+			calls:  2, lastText: "第二问的回答",
+		},
+		"second run fails and retries itself": {
+			script: []ai.AssistantMessage{failure("openai: HTTP 503: a"), failure("openai: HTTP 503: b"), answer("第二问重试后的回答"), answer("不会用到")},
+			calls:  3, lastText: "第二问重试后的回答",
+			secondEnd: `{"type":"auto_retry_end","success":true,"attempt":1}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			faux := ai.NewFaux(c.script...)
+			var s *harness.AgentSession
+			// Not a sync.Once: the second Prompt's own wait comes back here while the first call runs.
+			var started atomic.Bool
+			slept := sleeps{done: func(ctx context.Context) error {
+				// Only the first Prompt's wait runs the second one; the second Prompt's own waits return at once.
+				if started.CompareAndSwap(false, true) {
+					if err := s.Prompt(context.Background(), "第二问"); err != nil {
+						t.Errorf("the second Prompt returned %v", err)
+					}
+				}
+				return nil
+			}}
+			s = retrySession(t, faux.Stream, harness.InMemorySession(), retrySettings(&slept), harness.CompactionSettings{})
+			events := retryEvents(t, s)
+			if err := s.Prompt(context.Background(), "第一问"); err != nil {
+				t.Fatalf("the first Prompt returned %v, want nil: its retry gave up", err)
+			}
+			if n := len(faux.Calls()); n != c.calls {
+				t.Errorf("model was called %d times, want %d", n, c.calls)
+			}
+			got := events()
+			preempted := `{"type":"auto_retry_end","success":false,"attempt":1,"finalError":"retry cancelled: another run started"}`
+			if len(got) == 0 || got[len(got)-1] != preempted {
+				t.Errorf("events = %q, want them to end with %s", got, preempted)
+			}
+			if c.secondEnd != "" && !slices.Contains(got, c.secondEnd) {
+				t.Errorf("events = %q, want the second Prompt's own %s", got, c.secondEnd)
+			}
+			messages := s.Messages()
+			if last := messages[len(messages)-1].(ai.AssistantMessage); last.Text() != c.lastText {
+				t.Errorf("the transcript ends with %#v, want %q", last, c.lastText)
+			}
+		})
+	}
+}
+
+// The same during the summary of an overflow compaction: the compaction is dropped, not reported
+// as a failure, and nothing is retried.
+func TestAgentSessionPromptDuringOverflowCompactionPreemptsTheRetry(t *testing.T) {
+	const overflow = `openai: HTTP 400: {"error":{"code":"context_length_exceeded"}}`
+	faux := ai.NewFaux(answer("第一答"), answer("第二答"), failure(overflow), answer("第四问的回答"), answer("## Goal\n摘要"), answer("不会用到"))
+	var s *harness.AgentSession
+	var once sync.Once
+	stream := func(ctx context.Context, req ai.Context) iter.Seq[ai.AssistantEvent] {
+		// The summary request is the one without tools.
+		if len(req.Tools) == 0 {
+			once.Do(func() {
+				if err := s.Prompt(context.Background(), "第四问"); err != nil {
+					t.Errorf("the second Prompt returned %v", err)
+				}
+			})
+		}
+		return faux.Stream(ctx, req)
+	}
+	s = retrySession(t, stream, harness.InMemorySession(), retrySettings(&sleeps{}),
+		harness.CompactionSettings{ContextWindow: 100000, ReserveTokens: 0, KeepRecentTokens: 1})
+	compactions := compactionEvents(s)
+	failures := failureEvents(s)
+	retries := retryEvents(t, s)
+	promptAll(t, s, "第一问", "第二问", "第三问")
+
+	if n := len(faux.Calls()); n != 5 {
+		t.Errorf("model was called %d times, want 5: no retry after the summary", n)
+	}
+	if got := compactions(); len(got) != 0 {
+		t.Errorf("compactions = %+v, want none: the session moved on during the summary", got)
+	}
+	if got := failures(); len(got) != 0 {
+		t.Errorf("compaction failures = %+v, want none: another run is no failure", got)
+	}
+	if got := retries(); len(got) != 0 {
+		t.Errorf("retry events = %q, want none: no retry had started", got)
+	}
+	messages := s.Messages()
+	if last := messages[len(messages)-1].(ai.AssistantMessage); last.Text() != "第四问的回答" {
+		t.Errorf("the transcript ends with %#v, want the second Prompt's answer", last)
 	}
 }
