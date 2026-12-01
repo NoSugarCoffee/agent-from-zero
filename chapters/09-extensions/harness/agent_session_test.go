@@ -1,0 +1,466 @@
+package harness_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"afz/agent"
+	"afz/ai"
+	"afz/harness"
+	"afz/tools"
+)
+
+func newSession(t *testing.T, dir string, faux *ai.Faux) *harness.AgentSession {
+	t.Helper()
+	return newSavedSession(t, dir, faux, harness.InMemorySession())
+}
+
+func newSavedSession(t *testing.T, dir string, faux *ai.Faux, m *harness.SessionManager) *harness.AgentSession {
+	t.Helper()
+	s, err := harness.CreateAgentSession(harness.SessionOptions{
+		Cwd:            dir,
+		Stream:         faux.Stream,
+		Tools:          tools.Coding(dir),
+		ContextCeiling: dir,
+		Session:        m,
+	})
+	if err != nil {
+		t.Fatalf("CreateAgentSession returned %v", err)
+	}
+	return s
+}
+
+func call(id, name, args string) ai.ToolCall {
+	return ai.ToolCall{ID: id, Name: name, Arguments: []byte(args)}
+}
+
+func TestCreateAgentSessionSendsSystemPromptAndTools(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "AGENTS.md"), "用中文回答。")
+	faux := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "好的"}))
+	s := newSession(t, dir, faux)
+
+	if err := s.Prompt(context.Background(), "你好"); err != nil {
+		t.Fatalf("Prompt returned %v", err)
+	}
+	calls := faux.Calls()
+	if len(calls) != 1 {
+		t.Fatalf("model was called %d times, want 1", len(calls))
+	}
+	if calls[0].SystemPrompt != s.SystemPrompt() {
+		t.Errorf("request system prompt differs from SystemPrompt():\n%s\n\nvs\n%s", calls[0].SystemPrompt, s.SystemPrompt())
+	}
+	if !strings.Contains(s.SystemPrompt(), "用中文回答。") {
+		t.Errorf("system prompt lacks the AGENTS.md content:\n%s", s.SystemPrompt())
+	}
+	var names []string
+	for _, d := range calls[0].Tools {
+		names = append(names, d.Name)
+	}
+	if want := []string{"read", "bash", "edit", "write"}; !slices.Equal(names, want) {
+		t.Errorf("request tools are %v, want %v", names, want)
+	}
+}
+
+func TestCreateAgentSessionRejectsMissingOptions(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file.txt")
+	writeFile(t, file, "x")
+	stream := ai.NewFaux().Stream
+	session := harness.InMemorySession()
+
+	cases := []struct {
+		name string
+		opts harness.SessionOptions
+		want string
+	}{
+		{"empty cwd", harness.SessionOptions{Cwd: "", Stream: stream, Session: session}, "Cwd"},
+		{"missing cwd", harness.SessionOptions{Cwd: filepath.Join(dir, "missing"), Stream: stream, Session: session}, "Cwd"},
+		{"cwd is a file", harness.SessionOptions{Cwd: file, Stream: stream, Session: session}, "Cwd"},
+		{"nil stream", harness.SessionOptions{Cwd: dir, Stream: nil, Session: session}, "Stream"},
+		{"nil session", harness.SessionOptions{Cwd: dir, Stream: stream, Session: nil}, "Session"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := harness.CreateAgentSession(c.opts)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("CreateAgentSession returned %v, want an error naming %s", err, c.want)
+			}
+		})
+	}
+}
+
+func TestAgentSessionEditsAndRunsAFile(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "hello.sh"), "echo hello\n")
+	faux := ai.NewFaux(
+		ai.FauxMessage(call("call_1", "read", `{"path":"hello.sh"}`)),
+		ai.FauxMessage(call("call_2", "edit", `{"path":"hello.sh","oldText":"hello","newText":"你好"}`)),
+		ai.FauxMessage(call("call_3", "bash", `{"command":"sh hello.sh"}`)),
+		ai.FauxMessage(ai.TextContent{Text: "改好了，运行输出是：你好"}),
+	)
+	s := newSession(t, dir, faux)
+
+	if err := s.Prompt(context.Background(), "把 hello.sh 里的 hello 改成你好，再运行它"); err != nil {
+		t.Fatalf("Prompt returned %v", err)
+	}
+	if n := len(faux.Calls()); n != 4 {
+		t.Fatalf("model was called %d times, want 4", n)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "hello.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "echo 你好\n" {
+		t.Errorf("hello.sh is %q, want %q", data, "echo 你好\n")
+	}
+	var results []ai.ToolResultMessage
+	for _, m := range s.Messages() {
+		if r, ok := m.(ai.ToolResultMessage); ok {
+			results = append(results, r)
+		}
+	}
+	if len(results) != 3 {
+		t.Fatalf("got %d tool results, want 3", len(results))
+	}
+	if results[2].Text != "你好\n" || results[2].IsError {
+		t.Errorf("third tool result is %#v, want text %q", results[2], "你好\n")
+	}
+}
+
+func TestAgentSessionSteerAndAbortReachTheAgent(t *testing.T) {
+	t.Run("steer and follow-up", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "hello.sh"), "echo hello\n")
+		faux := ai.NewFaux(
+			ai.FauxMessage(call("call_1", "read", `{"path":"hello.sh"}`)),
+			ai.FauxMessage(ai.TextContent{Text: "它打印 hello"}),
+			ai.FauxMessage(ai.TextContent{Text: "打印"}),
+		)
+		s := newSession(t, dir, faux)
+		s.Subscribe(func(e agent.AgentEvent) {
+			if e.Type() == "tool_execution_start" {
+				s.Steer("顺便说说它打印什么")
+			}
+		})
+		s.FollowUp("用两个字总结")
+
+		if err := s.Prompt(context.Background(), "hello.sh 是做什么的？"); err != nil {
+			t.Fatalf("Prompt returned %v", err)
+		}
+		calls := faux.Calls()
+		if len(calls) != 3 {
+			t.Fatalf("model was called %d times, want 3", len(calls))
+		}
+		// Steering arrives right after the tool turn; the follow-up only once the agent would stop.
+		if got := lastMessage(calls[1]); got != (ai.UserMessage{Text: "顺便说说它打印什么"}) {
+			t.Errorf("second request ends with %#v, want the steering message", got)
+		}
+		if got := lastMessage(calls[2]); got != (ai.UserMessage{Text: "用两个字总结"}) {
+			t.Errorf("third request ends with %#v, want the follow-up message", got)
+		}
+	})
+
+	t.Run("abort", func(t *testing.T) {
+		dir := t.TempDir()
+		faux := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "从前有座山，山里有座庙，庙里有个老和尚。"}))
+		faux.ChunkRunes = 2
+		s := newSession(t, dir, faux)
+		updates := 0
+		s.Subscribe(func(e agent.AgentEvent) {
+			if e.Type() != "message_update" {
+				return
+			}
+			if !s.IsStreaming() {
+				t.Error("IsStreaming() is false during a run")
+			}
+			updates++
+			if updates == 2 {
+				s.Abort()
+			}
+		})
+
+		if err := s.Prompt(context.Background(), "讲个故事"); err != nil {
+			t.Fatalf("Prompt returned %v", err)
+		}
+		messages := s.Messages()
+		last, ok := messages[len(messages)-1].(ai.AssistantMessage)
+		if !ok || last.StopReason != ai.StopReasonAborted {
+			t.Fatalf("last message is %#v, want an aborted assistant message", messages[len(messages)-1])
+		}
+		if s.IsStreaming() {
+			t.Error("IsStreaming() is true after Prompt returned")
+		}
+	})
+}
+
+func lastMessage(req ai.Context) ai.Message {
+	return req.Messages[len(req.Messages)-1]
+}
+
+func TestAgentSessionContinueRunsTheQueue(t *testing.T) {
+	faux := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "收到"}))
+	s := newSession(t, t.TempDir(), faux)
+	if s.HasQueuedMessages() {
+		t.Fatal("HasQueuedMessages() is true on a new session")
+	}
+	if err := s.Continue(context.Background()); !errors.Is(err, agent.ErrNothingQueued) {
+		t.Fatalf("Continue on empty queues returned %v, want ErrNothingQueued", err)
+	}
+	s.FollowUp("接着说")
+	if !s.HasQueuedMessages() {
+		t.Fatal("HasQueuedMessages() is false after FollowUp")
+	}
+	if err := s.Continue(context.Background()); err != nil {
+		t.Fatalf("Continue returned %v", err)
+	}
+	if got := lastMessage(faux.Calls()[0]); got != (ai.UserMessage{Text: "接着说"}) {
+		t.Errorf("request ends with %#v, want the follow-up message", got)
+	}
+}
+
+// readScript asks the model to read hello.sh and then answer.
+func readScript() *ai.Faux {
+	return ai.NewFaux(
+		ai.FauxMessage(call("call_1", "read", `{"path":"hello.sh"}`)),
+		ai.FauxMessage(ai.TextContent{Text: "它打印 hello"}),
+	)
+}
+
+func helloDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "hello.sh"), "echo hello\n")
+	return dir
+}
+
+// fileRoles returns the role of every entry in the session file, in file order.
+func fileRoles(t *testing.T, path string) []ai.Role {
+	t.Helper()
+	var roles []ai.Role
+	for _, e := range openSession(t, path).Entries() {
+		roles = append(roles, e.Message.Role())
+	}
+	return roles
+}
+
+func TestAgentSessionSavesEveryMessage(t *testing.T) {
+	dir := helloDir(t)
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	s := newSavedSession(t, dir, readScript(), openSession(t, path))
+	if err := s.Prompt(context.Background(), "hello.sh 是做什么的？"); err != nil {
+		t.Fatalf("Prompt returned %v", err)
+	}
+	want := []ai.Role{ai.RoleUser, ai.RoleAssistant, ai.RoleToolResult, ai.RoleAssistant}
+	if got := fileRoles(t, path); !slices.Equal(got, want) {
+		t.Errorf("file holds roles %v, want %v", got, want)
+	}
+}
+
+func TestAgentSessionSavesBeforeOtherListenersRun(t *testing.T) {
+	dir := helloDir(t)
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	s := newSavedSession(t, dir, readScript(), openSession(t, path))
+	ends := 0
+	s.Subscribe(func(e agent.AgentEvent) {
+		end, ok := e.(agent.MessageEnd)
+		if !ok {
+			return
+		}
+		ends++
+		entries := openSession(t, path).Entries()
+		if len(entries) != ends || !reflect.DeepEqual(entries[ends-1].Message, end.Message) {
+			t.Errorf("at message_end %d the file holds %d entries, want this message as the last of %d", ends, len(entries), ends)
+		}
+	})
+	if err := s.Prompt(context.Background(), "hello.sh 是做什么的？"); err != nil {
+		t.Fatalf("Prompt returned %v", err)
+	}
+	if ends != 4 {
+		t.Errorf("saw %d message_end events, want 4", ends)
+	}
+}
+
+func TestAgentSessionContinuesFromAFile(t *testing.T) {
+	dir := helloDir(t)
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	first := newSavedSession(t, dir, readScript(), openSession(t, path))
+	if err := first.Prompt(context.Background(), "hello.sh 是做什么的？"); err != nil {
+		t.Fatalf("first Prompt returned %v", err)
+	}
+
+	faux := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "不客气"}))
+	second := newSavedSession(t, dir, faux, openSession(t, path))
+	if err := second.Prompt(context.Background(), "谢谢"); err != nil {
+		t.Fatalf("second Prompt returned %v", err)
+	}
+	want := append(first.Messages(), ai.UserMessage{Text: "谢谢"})
+	if got := faux.Calls()[0].Messages; !reflect.DeepEqual(got, want) {
+		t.Errorf("second session's first request carried\n%#v\nwant\n%#v", got, want)
+	}
+}
+
+func TestAgentSessionBranch(t *testing.T) {
+	faux := ai.NewFaux(
+		ai.FauxMessage(ai.TextContent{Text: "第一答"}),
+		ai.FauxMessage(ai.TextContent{Text: "第二答"}),
+		ai.FauxMessage(ai.TextContent{Text: "新的答"}),
+	)
+	s := newSession(t, t.TempDir(), faux)
+	for _, text := range []string{"第一问", "第二问"} {
+		if err := s.Prompt(context.Background(), text); err != nil {
+			t.Fatalf("Prompt(%s) returned %v", text, err)
+		}
+	}
+	if err := s.Branch("2"); err != nil {
+		t.Fatalf("Branch(2) returned %v", err)
+	}
+	var busyErr error
+	unsubscribe := s.Subscribe(func(e agent.AgentEvent) {
+		if e.Type() == "agent_start" {
+			busyErr = s.Branch("1")
+		}
+	})
+	if err := s.Prompt(context.Background(), "新的问题"); err != nil {
+		t.Fatalf("Prompt returned %v", err)
+	}
+	unsubscribe()
+	if !errors.Is(busyErr, agent.ErrBusy) {
+		t.Errorf("Branch during a run returned %v, want ErrBusy", busyErr)
+	}
+	got := faux.Calls()[2].Messages
+	want := []agent.AgentMessage{
+		ai.UserMessage{Text: "第一问"},
+		faux.Calls()[1].Messages[1],
+		ai.UserMessage{Text: "新的问题"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("request after the branch carried\n%#v\nwant\n%#v", got, want)
+	}
+	if s.SessionManager().LeafID() != "6" {
+		t.Errorf("LeafID() = %q, want 6", s.SessionManager().LeafID())
+	}
+}
+
+func TestAgentSessionReportsSaveFailure(t *testing.T) {
+	skipIfRoot(t)
+	sessions := t.TempDir()
+	faux := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "你好"}))
+	s := newSavedSession(t, t.TempDir(), faux, openSession(t, filepath.Join(sessions, "s.jsonl")))
+	makeReadOnly(t, sessions, 0o555, 0o755)
+
+	err := s.Prompt(context.Background(), "你好")
+	if err == nil || !strings.HasPrefix(err.Error(), "save session: ") {
+		t.Fatalf("Prompt returned %v, want an error starting with \"save session: \"", err)
+	}
+	if n := len(faux.Calls()); n > 1 {
+		t.Errorf("model was called %d times, want at most 1", n)
+	}
+}
+
+func TestAgentSessionResetsTheTranscriptAfterASaveFailure(t *testing.T) {
+	skipIfRoot(t)
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	faux := ai.NewFaux(
+		ai.FauxMessage(ai.TextContent{Text: "第一答"}),
+		ai.FauxMessage(ai.TextContent{Text: "第二答，存不下"}),
+		ai.FauxMessage(ai.TextContent{Text: "第三答"}),
+	)
+	s := newSavedSession(t, t.TempDir(), faux, openSession(t, path))
+	if err := s.Prompt(context.Background(), "第一问"); err != nil {
+		t.Fatalf("first Prompt returned %v", err)
+	}
+	// After the second question is saved, the file turns read-only, so its answer cannot be.
+	unsubscribe := s.Subscribe(func(e agent.AgentEvent) {
+		if end, ok := e.(agent.MessageEnd); ok && end.Message == (ai.UserMessage{Text: "第二问"}) {
+			makeReadOnly(t, path, 0o444, 0o644)
+		}
+	})
+	err := s.Prompt(context.Background(), "第二问")
+	unsubscribe()
+	if err == nil || !strings.HasPrefix(err.Error(), "save session: ") {
+		t.Fatalf("second Prompt returned %v, want a save error", err)
+	}
+	saved := openSession(t, path).BuildContext()
+	if got := s.Messages(); !reflect.DeepEqual(got, saved) {
+		t.Errorf("after the failure Messages() =\n%#v\nwant what the file holds\n%#v", got, saved)
+	}
+
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Prompt(context.Background(), "第三问"); err != nil {
+		t.Fatalf("third Prompt returned %v", err)
+	}
+	request := faux.Calls()[2].Messages
+	if want := append(saved, ai.UserMessage{Text: "第三问"}); !reflect.DeepEqual(request, want) {
+		t.Errorf("third request carried\n%#v\nwant the saved path and the new question\n%#v", request, want)
+	}
+	if got, want := openSession(t, path).BuildContext(), s.Messages(); !reflect.DeepEqual(got, want) {
+		t.Errorf("reopened file holds\n%#v\nwant the transcript\n%#v", got, want)
+	}
+}
+
+func TestCreateAgentSessionAnswersUnfinishedToolCalls(t *testing.T) {
+	dir := helloDir(t)
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	// The process died while the second of two calls ran: one result is saved, the other is not.
+	appendAll(t, openSession(t, path),
+		ai.UserMessage{Text: "看看 hello.sh 和 a.txt"},
+		ai.FauxMessage(call("call_1", "read", `{"path":"hello.sh"}`), call("call_2", "bash", `{"command":"cat a.txt"}`)),
+		ai.ToolResultMessage{ToolCallID: "call_1", ToolName: "read", Text: "echo hello\n", IsError: false},
+	)
+
+	faux := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "好的"}))
+	s := newSavedSession(t, dir, faux, openSession(t, path))
+	entries := openSession(t, path).Entries()
+	if len(entries) != 4 {
+		t.Fatalf("file has %d entries after CreateAgentSession, want 4", len(entries))
+	}
+	want := ai.ToolResultMessage{ToolCallID: "call_2", ToolName: "bash", Text: "No result: the session ended before this tool finished.", IsError: true}
+	if last := entries[3]; last.ParentID != "3" || last.Message != want {
+		t.Errorf("last entry is %#v under %q, want %#v under 3", last.Message, last.ParentID, want)
+	}
+
+	if err := s.Prompt(context.Background(), "继续"); err != nil {
+		t.Fatalf("Prompt returned %v", err)
+	}
+	answered := map[string]bool{}
+	var calls []string
+	for _, m := range faux.Calls()[0].Messages {
+		switch m := m.(type) {
+		case ai.AssistantMessage:
+			for _, c := range m.ToolCalls() {
+				calls = append(calls, c.ID)
+			}
+		case ai.ToolResultMessage:
+			answered[m.ToolCallID] = true
+		}
+	}
+	for _, id := range calls {
+		if !answered[id] {
+			t.Errorf("request has tool call %s without a result", id)
+		}
+	}
+}
+
+func TestCreateAgentSessionReportsAFailedRepair(t *testing.T) {
+	skipIfRoot(t)
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	appendAll(t, openSession(t, path), ai.UserMessage{Text: "跑一下"}, ai.FauxMessage(call("call_1", "bash", `{"command":"sleep 100"}`)))
+	makeReadOnly(t, path, 0o444, 0o644)
+	_, err := harness.CreateAgentSession(harness.SessionOptions{
+		Cwd:     t.TempDir(),
+		Stream:  ai.NewFaux().Stream,
+		Session: openSession(t, path),
+	})
+	if err == nil || !strings.Contains(err.Error(), "call_1") {
+		t.Errorf("CreateAgentSession returned %v, want an error naming call_1", err)
+	}
+}
