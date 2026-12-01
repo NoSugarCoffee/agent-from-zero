@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -44,6 +45,8 @@ type SessionManager struct {
 	onDisk bool
 	// tornTail: the file ends without a newline, the rest of a write that did not finish.
 	tornTail bool
+	// openFile is os.OpenFile; a test replaces it to make a write fail halfway.
+	openFile func(name string, flag int, perm os.FileMode) (io.WriteCloser, error)
 }
 
 type headerLine struct {
@@ -71,7 +74,7 @@ func OpenSession(path string) (*SessionManager, error) {
 	if path == "" {
 		return nil, errors.New("harness: OpenSession needs a file path; use InMemorySession for a session that is not saved")
 	}
-	m := &SessionManager{path: path, index: map[string]int{}}
+	m := &SessionManager{path: path, index: map[string]int{}, openFile: openOSFile}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return m, nil
@@ -83,6 +86,10 @@ func OpenSession(path string) (*SessionManager, error) {
 		return nil, fmt.Errorf("harness: session file %s: %w", path, err)
 	}
 	return m, nil
+}
+
+func openOSFile(name string, flag int, perm os.FileMode) (io.WriteCloser, error) {
+	return os.OpenFile(name, flag, perm)
 }
 
 // InMemorySession keeps the tree in memory and never touches the disk.
@@ -105,7 +112,7 @@ func (m *SessionManager) load(data []byte) error {
 		return fmt.Errorf(`line 1 is not a session header like {"type":"session","version":%d}; this is not a session file`, SessionVersion)
 	}
 	if header.Version > SessionVersion {
-		return fmt.Errorf("written in session format version %d, and this program reads up to version %d; open it with a newer afz", header.Version, SessionVersion)
+		return fmt.Errorf("line 1: written in session format version %d, and this program reads up to version %d; open it with a newer afz", header.Version, SessionVersion)
 	}
 
 	for i, line := range lines[1:] {
@@ -207,7 +214,7 @@ func (m *SessionManager) writeLocked(entry SessionEntry) error {
 		return fmt.Errorf("harness: encode session entry %s: %w", entry.ID, err)
 	}
 
-	f, err := os.OpenFile(m.path, flags, 0o644)
+	f, err := m.openFile(m.path, flags, 0o644)
 	if err != nil {
 		return fmt.Errorf("harness: append to the session file: %w; check that the file and its directory are writable", err)
 	}
@@ -218,6 +225,12 @@ func (m *SessionManager) writeLocked(entry SessionEntry) error {
 	if n > 0 {
 		m.onDisk = true
 		m.tornTail = buf.Bytes()[n-1] != '\n'
+		// The whole line may be in the file even when the write reports failure
+		// (a failed Close, a short write that missed only the newline). Handing
+		// out its id again would put the id in the file twice, and a file with a
+		// duplicate id does not load.
+		id, _ := strconv.Atoi(entry.ID)
+		m.lastID = max(m.lastID, id)
 	}
 	if err != nil {
 		return fmt.Errorf("harness: append to the session file: %w; check that the disk has space and the file is writable", err)
@@ -289,18 +302,19 @@ func (m *SessionManager) contextAtLocked(id string) ([]agent.AgentMessage, error
 	path := m.pathLocked(id)
 	// A model rejects a request whose tool call has no result, so the next prompt
 	// after such a branch would fail.
-	open, ok := firstOpenCall(path)
-	if !ok {
+	open := openCalls(path)
+	if len(open) == 0 {
 		return messagesOf(path), nil
 	}
+	first := open[0]
 	instead := m.completedDescendantLocked(id)
 	if instead == "" {
-		instead = m.entries[m.index[open.entryID]].ParentID
+		instead = m.entries[m.index[first.entryID]].ParentID
 	}
 	if instead == "" {
-		return nil, fmt.Errorf("harness: cannot branch to entry %s: tool call %s (%s) in entry %s has no result on the way there, and no other entry can take its place", id, open.call.ID, open.call.Name, open.entryID)
+		return nil, fmt.Errorf("harness: cannot branch to entry %s: tool call %s (%s) in entry %s has no result on the way there, and no other entry can take its place", id, first.call.ID, first.call.Name, first.entryID)
 	}
-	return nil, fmt.Errorf("harness: cannot branch to entry %s: tool call %s (%s) in entry %s has no result on the way there; branch to entry %s instead", id, open.call.ID, open.call.Name, open.entryID, instead)
+	return nil, fmt.Errorf("harness: cannot branch to entry %s: tool call %s (%s) in entry %s has no result on the way there; branch to entry %s instead", id, first.call.ID, first.call.Name, first.entryID, instead)
 }
 
 // pathLocked returns the entries from the root down to id; nil for "".
@@ -328,12 +342,17 @@ type openCall struct {
 	call    ai.ToolCall
 }
 
-// firstOpenCall returns the earliest tool call on path whose result is not on path.
-func firstOpenCall(path []SessionEntry) (openCall, bool) {
+// openCalls returns the tool calls on path whose result is not on path, in call order.
+func openCalls(path []SessionEntry) []openCall {
 	var open []openCall
 	for _, entry := range path {
 		switch m := entry.Message.(type) {
 		case ai.AssistantMessage:
+			// The loop never runs the calls of a failed or aborted answer and the
+			// provider leaves that answer out of requests, so its calls wait for nothing.
+			if m.StopReason == ai.StopReasonError || m.StopReason == ai.StopReasonAborted {
+				continue
+			}
 			for _, call := range m.ToolCalls() {
 				open = append(open, openCall{entryID: entry.ID, call: call})
 			}
@@ -341,10 +360,18 @@ func firstOpenCall(path []SessionEntry) (openCall, bool) {
 			open = slices.DeleteFunc(open, func(c openCall) bool { return c.call.ID == m.ToolCallID })
 		}
 	}
-	if len(open) == 0 {
-		return openCall{}, false
+	return open
+}
+
+// openCallsAtLeaf returns the tool calls on the path to the leaf that have no result.
+func (m *SessionManager) openCallsAtLeaf() []ai.ToolCall {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var calls []ai.ToolCall
+	for _, open := range openCalls(m.pathLocked(m.leafID)) {
+		calls = append(calls, open.call)
 	}
-	return open[0], true
+	return calls
 }
 
 // completedDescendantLocked returns the first entry below id whose path has every
@@ -353,7 +380,7 @@ func (m *SessionManager) completedDescendantLocked(id string) string {
 	for _, entry := range m.entries[m.index[id]+1:] {
 		path := m.pathLocked(entry.ID)
 		below := slices.ContainsFunc(path, func(e SessionEntry) bool { return e.ID == id })
-		if _, open := firstOpenCall(path); below && !open {
+		if below && len(openCalls(path)) == 0 {
 			return entry.ID
 		}
 	}
@@ -377,22 +404,35 @@ func RenderTree(m *SessionManager) string {
 		})
 	}
 	var b strings.Builder
-	var draw func(parentID string, depth int)
-	draw = func(parentID string, depth int) {
-		for _, entry := range children[parentID] {
-			b.WriteString(strings.Repeat("  ", depth))
-			b.WriteString(entry.ID + " " + string(entry.Message.Role()) + ":")
-			if summary := entrySummary(entry.Message); summary != "" {
-				b.WriteString(" " + summary)
+	// A chain of single children stays in one column, so a linear session does
+	// not drift right; only a fork indents, with branch marks that show where.
+	var draw func(entry SessionEntry, first, rest string)
+	drawChildren := func(parentID, prefix string) {
+		kids := children[parentID]
+		if len(kids) == 1 {
+			draw(kids[0], prefix, prefix)
+			return
+		}
+		for i, kid := range kids {
+			if i == len(kids)-1 {
+				draw(kid, prefix+"└─ ", prefix+"   ")
+			} else {
+				draw(kid, prefix+"├─ ", prefix+"│  ")
 			}
-			if entry.ID == m.leafID {
-				b.WriteString(" ←")
-			}
-			b.WriteString("\n")
-			draw(entry.ID, depth+1)
 		}
 	}
-	draw("", 0)
+	draw = func(entry SessionEntry, first, rest string) {
+		b.WriteString(first + entry.ID + " " + string(entry.Message.Role()) + ":")
+		if summary := entrySummary(entry.Message); summary != "" {
+			b.WriteString(" " + summary)
+		}
+		if entry.ID == m.leafID {
+			b.WriteString(" ←")
+		}
+		b.WriteString("\n")
+		drawChildren(entry.ID, rest)
+	}
+	drawChildren("", "")
 	return b.String()
 }
 

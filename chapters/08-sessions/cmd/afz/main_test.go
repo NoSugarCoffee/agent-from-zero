@@ -18,16 +18,21 @@ func testDeps(t *testing.T, env map[string]string, faux *ai.Faux) (deps, *string
 	t.Helper()
 	dir := t.TempDir()
 	home := t.TempDir()
+	// Every call is a second later, so each run without -c names a new session file.
+	now := time.Date(2026, 12, 1, 3, 4, 5, 0, time.UTC)
 	var stdout, stderr strings.Builder
 	return deps{
 		Getenv:      func(name string) string { return env[name] },
 		Getwd:       func() (string, error) { return dir, nil },
 		UserHomeDir: func() (string, error) { return home, nil },
-		Now:         func() time.Time { return time.Date(2026, 12, 1, 3, 4, 5, 0, time.UTC) },
-		Stdin:       strings.NewReader(""),
-		Stdout:      &stdout,
-		Stderr:      &stderr,
-		Interrupt:   nil,
+		Now: func() time.Time {
+			now = now.Add(time.Second)
+			return now
+		},
+		Stdin:     strings.NewReader(""),
+		Stdout:    &stdout,
+		Stderr:    &stderr,
+		Interrupt: nil,
 		NewStream: func(cfg ai.OpenAIConfig) ai.StreamFunc {
 			return faux.Stream
 		},
@@ -269,5 +274,24 @@ func TestRunSessionFlagConflict(t *testing.T) {
 		if stderr.String() != usage+"\n" {
 			t.Errorf("run(%q) wrote %q to stderr, want the usage line", args, stderr.String())
 		}
+	}
+}
+
+func TestRunContinueFalseStartsANewSession(t *testing.T) {
+	d, _, stderr := testDeps(t, fullEnv, ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "甲的回答"})))
+	home, _ := d.UserHomeDir()
+	if code := run(context.Background(), []string{"-p", "甲"}, d); code != 0 {
+		t.Fatalf("first run returned %d; stderr: %s", code, stderr)
+	}
+	second := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "乙的回答"}))
+	d.NewStream = func(cfg ai.OpenAIConfig) ai.StreamFunc { return second.Stream }
+	if code := run(context.Background(), []string{"-c=false", "-p", "乙"}, d); code != 0 {
+		t.Fatalf("second run returned %d; stderr: %s", code, stderr)
+	}
+	if sent := second.Calls()[0].Messages; len(sent) != 1 {
+		t.Errorf("request after -c=false carried %d messages, want only the new prompt", len(sent))
+	}
+	if files := sessionFiles(t, home); len(files) != 2 {
+		t.Errorf("home holds session files %v, want two", files)
 	}
 }

@@ -61,6 +61,9 @@ func CreateAgentSession(opts SessionOptions) (*AgentSession, error) {
 		return nil, err
 	}
 	systemPrompt := BuildSystemPrompt(PromptOptions{Tools: opts.Tools, ContextFiles: files, Cwd: cwd})
+	if err := answerOpenCalls(opts.Session); err != nil {
+		return nil, err
+	}
 	s := &AgentSession{
 		agent: agent.NewAgent(agent.AgentOptions{
 			SystemPrompt: systemPrompt,
@@ -75,6 +78,23 @@ func CreateAgentSession(opts SessionOptions) (*AgentSession, error) {
 	// message_end whose line is already in the file.
 	s.agent.Subscribe(s.save)
 	return s, nil
+}
+
+// unfinishedToolText is the result recorded for a tool call that a session file
+// left without one, for example because the process was killed while the tool ran.
+const unfinishedToolText = "No result: the session ended before this tool finished."
+
+// answerOpenCalls appends an error result for every tool call on the path to the
+// leaf that has none. A model rejects a request with an unanswered call, so
+// without this every later prompt of the session would fail.
+func answerOpenCalls(m *SessionManager) error {
+	for _, call := range m.openCallsAtLeaf() {
+		result := ai.ToolResultMessage{ToolCallID: call.ID, ToolName: call.Name, Text: unfinishedToolText, IsError: true}
+		if _, err := m.AppendMessage(result); err != nil {
+			return fmt.Errorf("harness: answer the unfinished tool call %s (%s) of the session: %w", call.ID, call.Name, err)
+		}
+	}
+	return nil
 }
 
 // save appends every finished message to the session. On the first failure it
@@ -108,10 +128,16 @@ func (s *AgentSession) finishRun(err error) error {
 	defer s.saveMu.Unlock()
 	saveErr := s.saveErr
 	s.saveErr = nil
-	if saveErr != nil {
-		return fmt.Errorf("save session: %w", saveErr)
+	if saveErr == nil {
+		return nil
 	}
-	return nil
+	// The transcript holds messages the file lacks. Back to what the file holds,
+	// or the next run would be saved after a conversation the model never saw.
+	// It fails only if another goroutine started a run since this one ended.
+	if err := s.agent.SetMessages(s.session.BuildContext()); err != nil {
+		return fmt.Errorf("save session: %w; the transcript could not be reset to the saved messages: %v", saveErr, err)
+	}
+	return fmt.Errorf("save session: %w", saveErr)
 }
 
 // Prompt sends text as a user message and blocks until the run ends. How the run ended is in

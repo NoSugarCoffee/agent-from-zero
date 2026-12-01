@@ -1,6 +1,9 @@
 package harness_test
 
 import (
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -213,7 +216,12 @@ func TestSessionRejectsBadHeaderVersionAndParent(t *testing.T) {
 		want    []string
 	}{
 		{"no header", entry + "\n", []string{"session"}},
-		{"newer version", `{"type":"session","version":2}` + "\n" + entry + "\n", []string{"version 2"}},
+		{"newer version", `{"type":"session","version":2}` + "\n" + entry + "\n", []string{"line 1", "version 2"}},
+		{
+			"unknown entry type",
+			`{"type":"session","version":1}` + "\n" + entry + "\n" + `{"type":"compaction","id":"2","parentId":"1"}` + "\n",
+			[]string{"line 3", "compaction"},
+		},
 		{
 			"unknown parent",
 			`{"type":"session","version":1}` + "\n" + entry + "\n" +
@@ -276,10 +284,10 @@ func TestRenderTree(t *testing.T) {
 	m := forkedTree(t, filepath.Join(t.TempDir(), "s.jsonl"))
 	appendAll(t, m, ai.UserMessage{Text: "换一个问法"})
 	want := "1 user: 第一问\n" +
-		"  2 assistant: 第一答\n" +
-		"    3 user: 第二问\n" +
-		"      4 assistant: 第二答\n" +
-		"    5 user: 换一个问法 ←\n"
+		"2 assistant: 第一答\n" +
+		"├─ 3 user: 第二问\n" +
+		"│  4 assistant: 第二答\n" +
+		"└─ 5 user: 换一个问法 ←\n"
 	if got := harness.RenderTree(m); got != want {
 		t.Errorf("RenderTree() =\n%s\nwant\n%s", got, want)
 	}
@@ -291,8 +299,153 @@ func TestRenderTree(t *testing.T) {
 		ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "read", Arguments: []byte(`{"path":"a.txt"}`)}),
 	)
 	want = "1 user: 一二三四五六七八九 " + strings.Repeat("甲乙丙丁戊己庚辛壬癸", 2) + "…\n" +
-		"  2 assistant: [read] ←\n"
+		"2 assistant: [read] ←\n"
 	if got := harness.RenderTree(other); got != want {
 		t.Errorf("RenderTree() =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestRenderTreeNestedForks(t *testing.T) {
+	m := harness.InMemorySession()
+	appendAll(t, m, ai.UserMessage{Text: "第一问"}, answer("第一答"), ai.UserMessage{Text: "第二问"}, answer("第二答"))
+	branchTo := func(id string) {
+		t.Helper()
+		if err := m.Branch(id); err != nil {
+			t.Fatalf("Branch(%s) returned %v", id, err)
+		}
+	}
+	branchTo("2")
+	appendAll(t, m, ai.UserMessage{Text: "换一个问法"}, answer("换的回答"))
+	branchTo("5")
+	appendAll(t, m, answer("另一个回答"))
+	branchTo("3")
+	appendAll(t, m, answer("再答第二问"))
+	branchTo("6")
+	appendAll(t, m, ai.UserMessage{Text: "追问"})
+
+	want := "1 user: 第一问\n" +
+		"2 assistant: 第一答\n" +
+		"├─ 3 user: 第二问\n" +
+		"│  ├─ 4 assistant: 第二答\n" +
+		"│  └─ 8 assistant: 再答第二问\n" +
+		"└─ 5 user: 换一个问法\n" +
+		"   ├─ 6 assistant: 换的回答\n" +
+		"   │  9 user: 追问 ←\n" +
+		"   └─ 7 assistant: 另一个回答\n"
+	if got := harness.RenderTree(m); got != want {
+		t.Errorf("RenderTree() =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestRenderTreeLinearSessionStaysInOneColumn(t *testing.T) {
+	m := harness.InMemorySession()
+	for i := range 25 {
+		appendAll(t, m, ai.UserMessage{Text: fmt.Sprintf("问 %d", i)}, answer(fmt.Sprintf("答 %d", i)))
+	}
+	lines := strings.Split(strings.TrimSuffix(harness.RenderTree(m), "\n"), "\n")
+	if len(lines) != 50 {
+		t.Fatalf("RenderTree has %d lines, want 50", len(lines))
+	}
+	for i, line := range lines {
+		if want := fmt.Sprintf("%d ", i+1); !strings.HasPrefix(line, want) {
+			t.Errorf("line %d is %q, want it to start with %q at column 0", i+1, line, want)
+		}
+	}
+}
+
+func TestSessionBranchIgnoresCallsOfAbortedAnswers(t *testing.T) {
+	m := harness.InMemorySession()
+	aborted := ai.AssistantMessage{
+		Content:      []ai.AssistantContent{ai.ToolCall{ID: "call_1", Name: "read", Arguments: []byte(`{"pa`)}},
+		StopReason:   ai.StopReasonAborted,
+		ErrorMessage: "Request aborted",
+	}
+	failed := aborted
+	failed.StopReason, failed.ErrorMessage = ai.StopReasonError, "connection reset"
+	appendAll(t, m, ai.UserMessage{Text: "a.txt 里有什么？"}, aborted, ai.UserMessage{Text: "再试一次"}, failed, ai.UserMessage{Text: "算了"}, answer("好的"))
+	if err := m.Branch("6"); err != nil {
+		t.Errorf("Branch(6) after an aborted and a failed tool call turn returned %v", err)
+	}
+	if err := m.Branch("2"); err != nil {
+		t.Errorf("Branch(2), the aborted answer itself, returned %v", err)
+	}
+}
+
+// failingFile writes the first n bytes of every write to the real file, then
+// reports failure; closeErr makes Close fail after a write that went through.
+type failingFile struct {
+	f        *os.File
+	n        int
+	closeErr bool
+}
+
+func (w *failingFile) Write(p []byte) (int, error) {
+	if w.n >= len(p) {
+		return w.f.Write(p)
+	}
+	written, _ := w.f.Write(p[:w.n])
+	return written, errors.New("disk full")
+}
+
+func (w *failingFile) Close() error {
+	if err := w.f.Close(); err != nil {
+		return err
+	}
+	if w.closeErr {
+		return errors.New("close failed")
+	}
+	return nil
+}
+
+func TestSessionFailedWriteNeverReusesAnID(t *testing.T) {
+	cases := []struct {
+		name string
+		// short is how many bytes of the line short of a full write; -1 writes all and fails Close.
+		short int
+	}{
+		{"close fails after a full write", -1},
+		{"short write misses only the newline", 1},
+		{"short write stops mid-line", 10},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "s.jsonl")
+			m := openSession(t, path)
+			appendAll(t, m, ai.UserMessage{Text: "第一问"}, answer("第一答"))
+			harness.SetOpenFile(m, func(name string, flag int, perm os.FileMode) (io.WriteCloser, error) {
+				f, err := os.OpenFile(name, flag, perm)
+				if err != nil {
+					return nil, err
+				}
+				w := &failingFile{f: f, n: 1 << 20, closeErr: c.short < 0}
+				if c.short >= 0 {
+					// The line about to be written is known: the message below marshals to it.
+					line := `{"type":"message","id":"3","parentId":"2","message":{"role":"user","text":"第二问"}}` + "\n"
+					w.n = len(line) - c.short
+				}
+				return w, nil
+			})
+			if _, err := m.AppendMessage(ai.UserMessage{Text: "第二问"}); err == nil {
+				t.Fatal("AppendMessage returned no error")
+			}
+			if n, leaf := len(m.Entries()), m.LeafID(); n != 2 || leaf != "2" {
+				t.Errorf("after the failed append: %d entries, leaf %q; want 2 and 2", n, leaf)
+			}
+			harness.SetOpenFile(m, func(name string, flag int, perm os.FileMode) (io.WriteCloser, error) {
+				return os.OpenFile(name, flag, perm)
+			})
+			entry, err := m.AppendMessage(ai.UserMessage{Text: "再问一次"})
+			if err != nil {
+				t.Fatalf("AppendMessage returned %v", err)
+			}
+			if entry.ID != "4" || entry.ParentID != "2" {
+				t.Errorf("next entry has id %q parent %q, want 4 under 2", entry.ID, entry.ParentID)
+			}
+			reopened := openSession(t, path)
+			want := []agent.AgentMessage{ai.UserMessage{Text: "第一问"}, answer("第一答"), ai.UserMessage{Text: "再问一次"}}
+			if got := reopened.BuildContext(); !reflect.DeepEqual(got, want) {
+				t.Errorf("reopened BuildContext() = %#v, want %#v", got, want)
+			}
+		})
 	}
 }

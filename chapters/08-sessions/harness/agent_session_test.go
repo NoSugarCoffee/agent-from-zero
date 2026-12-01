@@ -363,3 +363,104 @@ func TestAgentSessionReportsSaveFailure(t *testing.T) {
 		t.Errorf("model was called %d times, want at most 1", n)
 	}
 }
+
+func TestAgentSessionResetsTheTranscriptAfterASaveFailure(t *testing.T) {
+	skipIfRoot(t)
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	faux := ai.NewFaux(
+		ai.FauxMessage(ai.TextContent{Text: "第一答"}),
+		ai.FauxMessage(ai.TextContent{Text: "第二答，存不下"}),
+		ai.FauxMessage(ai.TextContent{Text: "第三答"}),
+	)
+	s := newSavedSession(t, t.TempDir(), faux, openSession(t, path))
+	if err := s.Prompt(context.Background(), "第一问"); err != nil {
+		t.Fatalf("first Prompt returned %v", err)
+	}
+	// After the second question is saved, the file turns read-only, so its answer cannot be.
+	unsubscribe := s.Subscribe(func(e agent.AgentEvent) {
+		if end, ok := e.(agent.MessageEnd); ok && end.Message == (ai.UserMessage{Text: "第二问"}) {
+			makeReadOnly(t, path, 0o444, 0o644)
+		}
+	})
+	err := s.Prompt(context.Background(), "第二问")
+	unsubscribe()
+	if err == nil || !strings.HasPrefix(err.Error(), "save session: ") {
+		t.Fatalf("second Prompt returned %v, want a save error", err)
+	}
+	saved := openSession(t, path).BuildContext()
+	if got := s.Messages(); !reflect.DeepEqual(got, saved) {
+		t.Errorf("after the failure Messages() =\n%#v\nwant what the file holds\n%#v", got, saved)
+	}
+
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Prompt(context.Background(), "第三问"); err != nil {
+		t.Fatalf("third Prompt returned %v", err)
+	}
+	request := faux.Calls()[2].Messages
+	if want := append(saved, ai.UserMessage{Text: "第三问"}); !reflect.DeepEqual(request, want) {
+		t.Errorf("third request carried\n%#v\nwant the saved path and the new question\n%#v", request, want)
+	}
+	if got, want := openSession(t, path).BuildContext(), s.Messages(); !reflect.DeepEqual(got, want) {
+		t.Errorf("reopened file holds\n%#v\nwant the transcript\n%#v", got, want)
+	}
+}
+
+func TestCreateAgentSessionAnswersUnfinishedToolCalls(t *testing.T) {
+	dir := helloDir(t)
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	// The process died while the second of two calls ran: one result is saved, the other is not.
+	appendAll(t, openSession(t, path),
+		ai.UserMessage{Text: "看看 hello.sh 和 a.txt"},
+		ai.FauxMessage(call("call_1", "read", `{"path":"hello.sh"}`), call("call_2", "bash", `{"command":"cat a.txt"}`)),
+		ai.ToolResultMessage{ToolCallID: "call_1", ToolName: "read", Text: "echo hello\n", IsError: false},
+	)
+
+	faux := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "好的"}))
+	s := newSavedSession(t, dir, faux, openSession(t, path))
+	entries := openSession(t, path).Entries()
+	if len(entries) != 4 {
+		t.Fatalf("file has %d entries after CreateAgentSession, want 4", len(entries))
+	}
+	want := ai.ToolResultMessage{ToolCallID: "call_2", ToolName: "bash", Text: "No result: the session ended before this tool finished.", IsError: true}
+	if last := entries[3]; last.ParentID != "3" || last.Message != want {
+		t.Errorf("last entry is %#v under %q, want %#v under 3", last.Message, last.ParentID, want)
+	}
+
+	if err := s.Prompt(context.Background(), "继续"); err != nil {
+		t.Fatalf("Prompt returned %v", err)
+	}
+	answered := map[string]bool{}
+	var calls []string
+	for _, m := range faux.Calls()[0].Messages {
+		switch m := m.(type) {
+		case ai.AssistantMessage:
+			for _, c := range m.ToolCalls() {
+				calls = append(calls, c.ID)
+			}
+		case ai.ToolResultMessage:
+			answered[m.ToolCallID] = true
+		}
+	}
+	for _, id := range calls {
+		if !answered[id] {
+			t.Errorf("request has tool call %s without a result", id)
+		}
+	}
+}
+
+func TestCreateAgentSessionReportsAFailedRepair(t *testing.T) {
+	skipIfRoot(t)
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	appendAll(t, openSession(t, path), ai.UserMessage{Text: "跑一下"}, ai.FauxMessage(call("call_1", "bash", `{"command":"sleep 100"}`)))
+	makeReadOnly(t, path, 0o444, 0o644)
+	_, err := harness.CreateAgentSession(harness.SessionOptions{
+		Cwd:     t.TempDir(),
+		Stream:  ai.NewFaux().Stream,
+		Session: openSession(t, path),
+	})
+	if err == nil || !strings.Contains(err.Error(), "call_1") {
+		t.Errorf("CreateAgentSession returned %v, want an error naming call_1", err)
+	}
+}

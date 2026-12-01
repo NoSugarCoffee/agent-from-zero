@@ -89,6 +89,8 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 		case line := <-lines:
 			// The user's Enter has moved the terminal to a new line.
 			out.midLine = false
+			// Stray spaces around /tree or /branch must not send it to the model as a prompt.
+			command := strings.TrimSpace(line)
 			switch {
 			case line == "":
 				if !running {
@@ -99,14 +101,14 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 				abort()
 			case line == quitCommand:
 				return nil
-			case isSessionCommand(line) && running:
+			case isSessionCommand(command) && running:
 				// Not steered: the model should not receive a command meant for the program.
 				out.line(busyNotice)
-			case line == treeCommand:
+			case command == treeCommand:
 				out.text(harness.RenderTree(s.SessionManager()))
 				out.prompt()
-			case isSessionCommand(line):
-				branch(s, out, strings.TrimSpace(strings.TrimPrefix(line, branchCommand)))
+			case isSessionCommand(command):
+				branch(s, out, strings.TrimSpace(strings.TrimPrefix(command, branchCommand)))
 				out.prompt()
 			case running:
 				s.Steer(line)
@@ -173,9 +175,9 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 	}
 }
 
-// isSessionCommand reports whether line is /tree or /branch, the commands that only work while idle.
-func isSessionCommand(line string) bool {
-	return line == treeCommand || line == branchCommand || strings.HasPrefix(line, branchCommand+" ")
+// isSessionCommand reports whether command is /tree or /branch, the commands that only work while idle.
+func isSessionCommand(command string) bool {
+	return command == treeCommand || command == branchCommand || strings.HasPrefix(command, branchCommand+" ")
 }
 
 // branch moves the session to entry id and shows the tree, or says why it could not.

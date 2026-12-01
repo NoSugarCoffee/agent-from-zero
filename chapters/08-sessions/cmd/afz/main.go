@@ -69,9 +69,9 @@ func run(ctx context.Context, args []string, d deps) int {
 	flags.SetOutput(io.Discard)
 	prompt := flags.String("p", "", "the prompt to answer")
 	mode := flags.String("mode", "text", "text or json; only with -p")
-	flags.Bool("c", false, "continue the most recent session of the current directory")
+	continueLast := flags.Bool("c", false, "continue the most recent session of the current directory")
 	sessionPath := flags.String("session", "", "the session file to use")
-	flags.Bool("no-session", false, "save nothing")
+	noSession := flags.Bool("no-session", false, "save nothing")
 	// Words after the prompt are most likely an unquoted rest of it; answering only the first word would mislead.
 	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
 		fmt.Fprintln(d.Stderr, usage)
@@ -80,9 +80,10 @@ func run(ctx context.Context, args []string, d deps) int {
 	set := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	interactive := !set["p"]
+	// Values, not presence: -c=false asks for no continuing.
 	sessionFlags := 0
-	for _, name := range []string{"c", "session", "no-session"} {
-		if set[name] {
+	for _, on := range []bool{*continueLast, set["session"], *noSession} {
+		if on {
 			sessionFlags++
 		}
 	}
@@ -92,7 +93,7 @@ func run(ctx context.Context, args []string, d deps) int {
 		return 2
 	}
 
-	s, err := newSession(d, sessionChoice{continueLast: set["c"], path: *sessionPath, none: set["no-session"]})
+	s, err := newSession(d, sessionChoice{continueLast: *continueLast, path: *sessionPath, none: *noSession})
 	if err == nil {
 		switch {
 		case interactive:
