@@ -84,11 +84,11 @@ func maskPath(stream ai.StreamFunc, dir string) ai.StreamFunc {
 func runInteractive(dir string) error {
 	model := &slowModel{
 		answers: []ai.AssistantMessage{
-			ai.FauxMessage(ai.TextContent{Text: "你好！我是离线的演示模型，回答都是写好的。趁我还在说，输入一行试试插话，或者按 Ctrl+C 打断我。"}),
+			ai.FauxMessage(ai.TextContent{Text: "你好！我是离线的演示模型，回答都是写好的，每一小段之间会停一会儿，好让你来得及动手。趁我还在说，输入一行再回车，试试插话：它会在这一轮结束后送到。也可以按 Ctrl+C 打断我，打断之后还能接着聊。"}),
 			ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "read", Arguments: []byte(`{"path":"hello.sh"}`)}),
-			ai.FauxMessage(ai.TextContent{Text: "写好的回答用完了，下一句从头开始。输入 /quit 退出。"}),
+			ai.FauxMessage(ai.TextContent{Text: "写好的回答用完了，下一句会从头开始。顺便说一下：插话会排在队列里，等这一轮结束再送到；Ctrl+C 只打断当前这次回答，不会退出程序；空闲时再按一次 Ctrl+C，或者输入 /quit，才会结束。"}),
 		},
-		afterTool: ai.FauxMessage(ai.TextContent{Text: "看过了：hello.sh 只有一行 echo hello，运行它会打印 hello。"}),
+		afterTool: ai.FauxMessage(ai.TextContent{Text: "看过了：hello.sh 只有一行，内容是 echo hello，运行它会在终端打印 hello。刚才的 [工具] 和 [结果] 两行，就是我调用 read 工具读文件、拿回结果的过程。读完之后，我才根据结果写出这段回答。"}),
 	}
 	s, err := newSession(dir, model.Stream)
 	if err != nil {
@@ -105,8 +105,12 @@ func runInteractive(dir string) error {
 	})
 }
 
+// eventPause makes a run of the interactive demo last several seconds, long
+// enough for a person to type a steering line or press Ctrl+C mid-answer.
+const eventPause = 300 * time.Millisecond
+
 // slowModel answers with its scripted answers in turn, starting over after the
-// last, and waits 40 ms before every event. A request that ends with a tool
+// last, and waits eventPause before every event. A request that ends with a tool
 // result gets afterTool instead, so an aborted tool call cannot leave the
 // answer about its result to the next prompt.
 type slowModel struct {
@@ -129,7 +133,7 @@ func (m *slowModel) Stream(ctx context.Context, req ai.Context) iter.Seq[ai.Assi
 		for e := range events {
 			// An abort cuts the pause short; the faux model then ends the stream aborted.
 			select {
-			case <-time.After(40 * time.Millisecond):
+			case <-time.After(eventPause):
 			case <-ctx.Done():
 			}
 			if !yield(e) {
