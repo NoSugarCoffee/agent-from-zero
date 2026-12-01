@@ -2,6 +2,8 @@
 
 你想让 agent 别去碰 `.env`。最顺手的写法是在第 4 章的 `executeToolCalls` 里加一个 `if`：工具是 `write`、路径里有 `.env`，就不执行。接着你又想多一个工具，又想让你自己在终端里跑的命令也让模型看见。每个需求都去改一次循环，要不了多久，循环就认识了整个 harness：哪些路径要保护，终端里敲了什么，怎么在屏幕上提示人。
 
+![一个标着 loop.go 的巨大圆鼓合着外壳，纸条在鼓面上一圈圈地转，鼓的侧面留着四个插座，小小的铁头把一根插头插进最下面那个，线的另一头连着标着 protectedpaths 的小盒子](illustration/01-plug-into-the-shell.png)
+
 换个做法：循环只在几个固定的时刻调用配置里给的函数，函数里做什么它不管。这样的口子叫钩子（hook）。这一章做完，循环上有四个钩子；harness 用它们加了一种自己的消息，别人写的扩展（extension）用它们加工具、拦调用，不改一行核心代码。代码已经写好了，先跑起来：
 
 ```
@@ -61,6 +63,8 @@ demo 在一个临时目录里放了 `hello.sh`，用假模型跑了四段，每�
 看最后几行。对话里有三条消息，第一条的角色是 `bashExecution`。它是 harness 自己的消息类型，记着你跑的命令和命令的输出。可模型这一次收到的是两条 `user`，第一条以 ``Ran `cat hello.sh` `` 开头。同一条消息，在对话里是一个样子，发给模型时成了另一个样子。
 
 为什么要变？模型接口只认三种消息：用户、助手、工具结果。`bashExecution` 它不认识，得有人在发出去之前把它翻译成模型认识的样子。你跑的命令，就由「用户」来告诉模型。
+
+![左边摊开的账本上记着 bashExecution，这一条原样留着；中间的铁头给一张纸片套上写着 user 的纸衣服，红箭头指向墙上开着的小窗口](illustration/02-dressed-as-user.png)
 
 ### 命令
 
@@ -144,6 +148,8 @@ echo hello
 ```
 
 没拦住。`protectedpaths` 只看 `write` 和 `edit` 两个工具的 `path` 参数；`bash` 的参数是一整条命令，它根本不看。就算去解析命令，`cat > .env`、`cp`、`python -c` 也写得进去，列不完。所以按路径拦截挡的是失手，比如模型顺手改了 `.env`；挡不住存心要绕过去的调用。命令能碰到哪些文件，要靠执行命令的环境来限制，那是第 10 章的事。改回去。
+
+![两条路通向标着 .env 的柜门，铁头按着上面那条路的栏杆，挡住标着 write 的小车；下面那条路没有栏杆，标着 bash 的小车沿着红箭头一路开到门前，铁头嘴张成小圆圈指着它](illustration/03-the-road-without-a-gate.png)
 
 ### 试验 4：谁先被问到
 
@@ -403,6 +409,8 @@ func requestMessages(ctx context.Context, conversation []AgentMessage, cfg LoopC
 
 预检要一个一个来，执行为什么不也一个一个来？因为工具可能很慢。第 4 章说过，模型想同时读三个文件，一个一个跑要等三份时间，它们互不相干，可以同时跑。预检多数时候只是查一查，很快。会问人的钩子确实会让后面的调用等着，可那正是要的：人一次只答得了一个问题，答完一个才轮到下一个。
 
+![纸条 c 在窄槽里排队，铁头在只容一张纸条的小桌后面检查纸条 b，检查过的 a 已经站在右边三条并排跑道的起跑线上，等着一起出发](illustration/04-one-desk-three-lanes.png)
+
 `runPreparedCall` 里先再查一次 `ctx`，然后执行，执行完交给 `AfterToolCall`：
 
 ```go
@@ -424,6 +432,8 @@ func requestMessages(ctx context.Context, conversation []AgentMessage, cfg LoopC
 模型靠 `ToolCallID` 把结果对回它的调用。钩子要是改乱了，这条结果就对不上任何调用。`runAfterToolCall` 同样有 `recover`，panic 时结果换成 `afterToolCall hook failed: ` 开头的出错结果。
 
 `RunToolCall` 还在，是 `prepareToolCall` 加 `executeToolCall`，不经过钩子，行为和第 8 章一样。
+
+![三行站点：上面一行是每次请求前的 conversation、slices.Clone、TransformContext、ConvertToLLM；中间是预检的 ctx.Err()、findTool、schema.Validate、BeforeToolCall、ctx.Err()，每站下面写着停在这里得到的出错结果；下面是并行执行的 ctx.Err()、executeToolCall、AfterToolCall 和改回 ToolCallID、ToolName；红色是四个钩子，铁头指着 ConvertToLLM](diagram/hook-stations.svg)
 
 `agent/loop_test.go` 里有三个测试专看这两段，跑一下：
 
