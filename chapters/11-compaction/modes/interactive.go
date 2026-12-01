@@ -460,6 +460,8 @@ func (d *display) event(e agent.AgentEvent) {
 		if e.Reason != harness.CompactionManual {
 			d.line(fmt.Sprintf("(上下文快满了，已自动压缩：%d → %d tokens)", e.TokensBefore, e.TokensAfter))
 		}
+	case harness.CompactionFailedEvent:
+		d.line("[通知] auto-compaction failed: " + e.Error)
 	case agent.ToolExecutionStart:
 		d.line(fmt.Sprintf("[工具] %s %s", e.ToolName, e.Args))
 	case agent.ToolExecutionEnd:

@@ -87,3 +87,25 @@ func TestRunJSONWritesCompactionEnd(t *testing.T) {
 		t.Errorf("second line is %s, want the run's agent_start", lines[1])
 	}
 }
+
+func TestRunJSONWritesCompactionFailed(t *testing.T) {
+	failed := ai.AssistantMessage{StopReason: ai.StopReasonError, ErrorMessage: "openai: HTTP 500"}
+	faux := ai.NewFaux(text("第一答"), text("第二答"), failed, text("第三答"))
+	s := newCompactingSession(t, faux, harness.CompactionSettings{ContextWindow: 50, ReserveTokens: 10, KeepRecentTokens: 1})
+	for _, prompt := range []string{"第一问", "第二问"} {
+		if err := s.Prompt(context.Background(), prompt); err != nil {
+			t.Fatalf("Prompt returned %v", err)
+		}
+	}
+	var out strings.Builder
+	if err := modes.RunJSON(context.Background(), s, "第三问", &out); err != nil {
+		t.Fatalf("RunJSON returned %v", err)
+	}
+	lines := strings.Split(out.String(), "\n")
+	if want := `{"type":"compaction_failed","error":"summarize: openai: HTTP 500"}`; lines[0] != want {
+		t.Errorf("first line is\n%s\nwant\n%s", lines[0], want)
+	}
+	if lines[1] != `{"type":"agent_start"}` {
+		t.Errorf("second line is %s, want the run's agent_start", lines[1])
+	}
+}

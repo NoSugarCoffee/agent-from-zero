@@ -382,6 +382,29 @@ func TestRunRejectsABadContextWindow(t *testing.T) {
 	}
 }
 
+func TestRunRejectsAWindowWithinTheReserve(t *testing.T) {
+	for _, value := range []string{"8000", "16384"} {
+		t.Run(value, func(t *testing.T) {
+			env := map[string]string{"AFZ_CONTEXT_WINDOW": value}
+			for k, v := range fullEnv {
+				env[k] = v
+			}
+			faux := ai.NewFaux()
+			d, _, stderr := testDeps(t, env, faux)
+			if code := run(context.Background(), []string{"-p", "你好"}, d); code != 1 {
+				t.Errorf("run returned %d, want 1", code)
+			}
+			want := `error: AFZ_CONTEXT_WINDOW must be larger than 16384 (the tokens kept free for the answer), got "` + value + "\"\n"
+			if stderr.String() != want {
+				t.Errorf("stderr is %q, want %q", stderr.String(), want)
+			}
+			if n := len(faux.Calls()); n != 0 {
+				t.Errorf("model was called %d times, want 0", n)
+			}
+		})
+	}
+}
+
 func TestCompactionSettingsFromEnv(t *testing.T) {
 	unset, err := compactionSettings(func(string) string { return "" })
 	if err != nil || unset != harness.DefaultCompactionSettings {

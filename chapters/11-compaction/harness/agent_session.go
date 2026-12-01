@@ -199,7 +199,9 @@ func (s *AgentSession) Prompt(ctx context.Context, text string) error {
 	if command, args, ok := s.findCommand(text); ok {
 		return s.runCommand(ctx, command, args)
 	}
-	s.compactIfFull(ctx)
+	if err := s.compactIfFull(ctx); err != nil {
+		return err
+	}
 	return s.finishRun(s.agent.Prompt(ctx, ai.UserMessage{Text: text}))
 }
 
@@ -346,7 +348,9 @@ func (s *AgentSession) HasQueuedMessages() bool { return s.agent.HasQueuedMessag
 func (s *AgentSession) Continue(ctx context.Context) error {
 	// With nothing queued Continue starts no run, and nothing needs the room.
 	if s.agent.HasQueuedMessages() {
-		s.compactIfFull(ctx)
+		if err := s.compactIfFull(ctx); err != nil {
+			return err
+		}
 	}
 	return s.finishRun(s.agent.Continue(ctx))
 }
@@ -360,20 +364,28 @@ func (s *AgentSession) Compact(ctx context.Context, instructions string) (Compac
 }
 
 // compactIfFull compacts before a run when the context is near the window. A failure does not
-// stop the run: it may still fit, and if not, the model's error says so.
-func (s *AgentSession) compactIfFull(ctx context.Context) {
+// stop the run: it may still fit, and if not, the model's error says so. A cancelled ctx does:
+// the user asked to stop, and the error it returns says so.
+func (s *AgentSession) compactIfFull(ctx context.Context) error {
 	settings := s.compaction
 	if settings.ContextWindow <= 0 || s.agent.IsStreaming() {
-		return
+		return nil
 	}
 	if s.session.contextTokens(s.promptTokens) <= settings.ContextWindow-settings.ReserveTokens {
-		return
+		return nil
 	}
 	_, err := s.compact(ctx, "", CompactionThreshold)
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		return fmt.Errorf("harness: stopped during automatic compaction; the message was not sent: %w", ctx.Err())
 	// Nothing to compact is no failure: the window is just small for one turn.
-	if err != nil && !errors.Is(err, ErrNothingToCompact) {
-		s.extensionContext().UI.Notify("auto-compaction failed: " + err.Error())
+	case !errors.Is(err, ErrNothingToCompact):
+		// An event, not a UI notice: print and JSON mode bind no UI, and binding one
+		// would tell the extensions that a person is there to ask.
+		s.emit(CompactionFailedEvent{Error: err.Error()})
 	}
+	return nil
 }
 
 func (s *AgentSession) compact(ctx context.Context, instructions string, reason CompactionReason) (CompactionResult, error) {

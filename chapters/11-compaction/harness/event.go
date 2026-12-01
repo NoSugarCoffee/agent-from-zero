@@ -13,6 +13,8 @@ func MarshalEvent(e agent.AgentEvent) ([]byte, error) {
 	switch e := e.(type) {
 	case CompactionEndEvent:
 		wire = compactionEndWire{Type: e.Type(), TokensBefore: e.TokensBefore, TokensAfter: e.TokensAfter, Reason: e.Reason}
+	case CompactionFailedEvent:
+		wire = compactionFailedWire{Type: e.Type(), Error: e.Error}
 	default:
 		return agent.MarshalEvent(e)
 	}
@@ -28,4 +30,9 @@ type compactionEndWire struct {
 	TokensBefore int              `json:"tokensBefore"`
 	TokensAfter  int              `json:"tokensAfter"`
 	Reason       CompactionReason `json:"reason"`
+}
+
+type compactionFailedWire struct {
+	Type  string `json:"type"`
+	Error string `json:"error"`
 }

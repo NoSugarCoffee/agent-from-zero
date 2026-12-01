@@ -995,3 +995,39 @@ func TestInteractiveShowsAutoCompaction(t *testing.T) {
 		t.Errorf("Out does not show the automatic compaction before the answer:\n%s", r.out.String())
 	}
 }
+
+func TestInteractiveInterruptStopsAutoCompaction(t *testing.T) {
+	// The aborted summary call returns before taking a scripted answer.
+	faux := ai.NewFaux(text("第一答"), text("第二答"), text("第四答"))
+	g := newGatedModel(faux, "3:start")
+	settings := harness.CompactionSettings{ContextWindow: 50, ReserveTokens: 10, KeepRecentTokens: 1}
+	s := compactingSession(t, g.Stream, settings)
+	r := startInteractive(t, context.Background(), s)
+
+	at := r.twoTurns()
+	r.write("第三问\n")
+	r.waitReached(g, "3:start")
+	r.sendInterrupt()
+	at = r.waitOutput("> ", r.waitOutput("[出错] harness: stopped during automatic compaction; the message was not sent: context canceled\n", at))
+	if strings.Contains(r.out.String(), "auto-compaction failed") {
+		r.fail("a cancelled compaction was reported as a failure")
+	}
+	if n := len(s.Messages()); n != 4 {
+		r.fail("the transcript has %d messages, want 4: the third line was not sent", n)
+	}
+	r.closeInput()
+	r.waitNil()
+}
+
+func TestInteractiveShowsAutoCompactionFailure(t *testing.T) {
+	failed := ai.AssistantMessage{StopReason: ai.StopReasonError, ErrorMessage: "openai: HTTP 500"}
+	faux := ai.NewFaux(text("第一答"), text("第二答"), failed, text("第三答"))
+	settings := harness.CompactionSettings{ContextWindow: 50, ReserveTokens: 10, KeepRecentTokens: 1}
+	r := startInteractive(t, context.Background(), compactingSession(t, faux.Stream, settings))
+
+	at := r.twoTurns()
+	r.write("第三问\n")
+	r.waitOutput("[通知] auto-compaction failed: summarize: openai: HTTP 500\n第三答\n", at)
+	r.closeInput()
+	r.waitNil()
+}

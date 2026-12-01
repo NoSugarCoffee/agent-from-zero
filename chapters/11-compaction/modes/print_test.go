@@ -2,8 +2,10 @@ package modes_test
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -58,7 +60,7 @@ func TestRunPrintWritesTheLastAnswer(t *testing.T) {
 		ai.FauxMessage(ai.TextContent{Text: "答案"}),
 	))
 	var out strings.Builder
-	if err := modes.RunPrint(context.Background(), s, "hello.sh 里是什么？", &out); err != nil {
+	if err := modes.RunPrint(context.Background(), s, "hello.sh 里是什么？", &out, io.Discard); err != nil {
 		t.Fatalf("RunPrint returned %v", err)
 	}
 	if out.String() != "答案\n" {
@@ -71,7 +73,7 @@ func TestRunPrintReportsErrorAndAbort(t *testing.T) {
 		t.Run(string(reason), func(t *testing.T) {
 			s := newSession(t, ai.NewFaux(ai.AssistantMessage{StopReason: reason, ErrorMessage: "boom"}))
 			var out strings.Builder
-			err := modes.RunPrint(context.Background(), s, "你好", &out)
+			err := modes.RunPrint(context.Background(), s, "你好", &out, io.Discard)
 			if err == nil || !strings.Contains(err.Error(), "boom") {
 				t.Errorf("RunPrint returned %v, want an error containing boom", err)
 			}
@@ -88,11 +90,47 @@ func TestRunPrintReportsTruncation(t *testing.T) {
 		StopReason: ai.StopReasonLength,
 	}))
 	var out strings.Builder
-	err := modes.RunPrint(context.Background(), s, "你好", &out)
+	err := modes.RunPrint(context.Background(), s, "你好", &out, io.Discard)
 	if err == nil || err.Error() != "the answer was cut off by the model's output limit" {
 		t.Errorf("RunPrint returned %v, want the truncation error", err)
 	}
 	if out.String() != "半句\n" {
 		t.Errorf("out is %q, want %q", out.String(), "半句\n")
+	}
+}
+
+func TestRunPrintReportsAutoCompactionOnErrOut(t *testing.T) {
+	failed := ai.AssistantMessage{StopReason: ai.StopReasonError, ErrorMessage: "openai: HTTP 500"}
+	cases := []struct {
+		name    string
+		summary ai.AssistantMessage
+		want    *regexp.Regexp
+	}{
+		{"success", ai.FauxMessage(ai.TextContent{Text: "## Goal\n摘要"}), regexp.MustCompile(`^auto-compaction: \d+ → \d+ tokens\n$`)},
+		{"failure", failed, regexp.MustCompile(`^auto-compaction failed: summarize: openai: HTTP 500\n$`)},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			faux := ai.NewFaux(
+				ai.FauxMessage(ai.TextContent{Text: "第一答"}), ai.FauxMessage(ai.TextContent{Text: "第二答"}),
+				c.summary, ai.FauxMessage(ai.TextContent{Text: "第三答"}),
+			)
+			s := newCompactingSession(t, faux, harness.CompactionSettings{ContextWindow: 50, ReserveTokens: 10, KeepRecentTokens: 1})
+			for _, prompt := range []string{"第一问", "第二问"} {
+				if err := s.Prompt(context.Background(), prompt); err != nil {
+					t.Fatalf("Prompt returned %v", err)
+				}
+			}
+			var out, errOut strings.Builder
+			if err := modes.RunPrint(context.Background(), s, "第三问", &out, &errOut); err != nil {
+				t.Fatalf("RunPrint returned %v", err)
+			}
+			if out.String() != "第三答\n" {
+				t.Errorf("out is %q, want only the answer", out.String())
+			}
+			if !c.want.MatchString(errOut.String()) {
+				t.Errorf("errOut is %q, want it to match %s", errOut.String(), c.want)
+			}
+		})
 	}
 }

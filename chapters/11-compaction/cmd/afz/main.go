@@ -129,7 +129,7 @@ func run(ctx context.Context, args []string, d deps) int {
 		case *mode == "json":
 			err = runOnce(ctx, d.Interrupt, func(ctx context.Context) error { return modes.RunJSON(ctx, s, *prompt, d.Stdout) })
 		default:
-			err = runOnce(ctx, d.Interrupt, func(ctx context.Context) error { return modes.RunPrint(ctx, s, *prompt, d.Stdout) })
+			err = runOnce(ctx, d.Interrupt, func(ctx context.Context) error { return modes.RunPrint(ctx, s, *prompt, d.Stdout, d.Stderr) })
 		}
 	}
 	if err != nil {
@@ -199,6 +199,10 @@ func compactionSettings(getenv func(string) string) (harness.CompactionSettings,
 	window, err := strconv.Atoi(value)
 	if err != nil || window <= 0 {
 		return harness.CompactionSettings{}, fmt.Errorf("AFZ_CONTEXT_WINDOW must be a positive integer, got %q", value)
+	}
+	// At or below the reserve, the threshold is never above zero and every prompt would compact.
+	if window <= settings.ReserveTokens {
+		return harness.CompactionSettings{}, fmt.Errorf("AFZ_CONTEXT_WINDOW must be larger than %d (the tokens kept free for the answer), got %q", settings.ReserveTokens, value)
 	}
 	settings.ContextWindow = window
 	return settings, nil

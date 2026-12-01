@@ -574,3 +574,18 @@ func TestSessionBranchToCompaction(t *testing.T) {
 		t.Errorf("BuildContext() = %#v, want the summary, entries 5 and 6 and the new message", context)
 	}
 }
+
+func TestSessionBranchBeforeCompactionDropsTheSummary(t *testing.T) {
+	m := harness.InMemorySession()
+	messages := sixMessages()
+	appendAll(t, m, messages...)
+	if _, err := m.AppendCompaction(harness.Compaction{Summary: "摘要", FirstKeptEntryID: "5", TokensBefore: 99}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Branch("4"); err != nil {
+		t.Fatalf("Branch(4) returned %v", err)
+	}
+	if got, want := m.BuildContext(), messages[:4]; !reflect.DeepEqual(got, want) {
+		t.Errorf("BuildContext() = %#v, want the first four messages and no summary", got)
+	}
+}

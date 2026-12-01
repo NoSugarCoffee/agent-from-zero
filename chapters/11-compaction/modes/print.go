@@ -7,15 +7,28 @@ import (
 	"fmt"
 	"io"
 
+	"afz/agent"
 	"afz/ai"
 	"afz/harness"
 )
 
 // RunPrint sends one prompt and writes the text of the last assistant message to out, followed by a newline.
 // It returns an error when the run ended in error or aborted (nothing is written), or was cut off
-// by the output limit (the text is written first).
-func RunPrint(ctx context.Context, s *harness.AgentSession, prompt string, out io.Writer) error {
-	if err := s.Prompt(ctx, prompt); err != nil {
+// by the output limit (the text is written first). An automatic compaction before the run is
+// reported on errOut, one line, so out holds only the answer.
+func RunPrint(ctx context.Context, s *harness.AgentSession, prompt string, out, errOut io.Writer) error {
+	unsubscribe := s.Subscribe(func(e agent.AgentEvent) {
+		// A line on stderr that cannot be written is not worth failing the answer for.
+		switch e := e.(type) {
+		case harness.CompactionEndEvent:
+			fmt.Fprintf(errOut, "auto-compaction: %d → %d tokens\n", e.TokensBefore, e.TokensAfter)
+		case harness.CompactionFailedEvent:
+			fmt.Fprintln(errOut, "auto-compaction failed: "+e.Error)
+		}
+	})
+	err := s.Prompt(ctx, prompt)
+	unsubscribe()
+	if err != nil {
 		return err
 	}
 	last, err := finalAnswer(s.Messages())

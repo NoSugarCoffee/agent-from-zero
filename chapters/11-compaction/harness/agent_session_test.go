@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -675,6 +676,24 @@ func longAnswer(text string) ai.AssistantMessage {
 	return answer(text + strings.Repeat("，这一句只是为了让回答足够长", 20))
 }
 
+// failureEvents collects every compaction_failed the session sends.
+func failureEvents(s *harness.AgentSession) func() []harness.CompactionFailedEvent {
+	var mu sync.Mutex
+	var events []harness.CompactionFailedEvent
+	s.Subscribe(func(e agent.AgentEvent) {
+		if failed, ok := e.(harness.CompactionFailedEvent); ok {
+			mu.Lock()
+			events = append(events, failed)
+			mu.Unlock()
+		}
+	})
+	return func() []harness.CompactionFailedEvent {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(events)
+	}
+}
+
 const summaryPrefix = "The conversation history before this point was compacted into the following summary:\n\n<summary>\n"
 
 func TestAgentSessionCompact(t *testing.T) {
@@ -766,9 +785,8 @@ func TestAgentSessionAutoCompacts(t *testing.T) {
 	t.Run("small window", func(t *testing.T) {
 		faux := ai.NewFaux(longAnswer("第一答"), longAnswer("第二答"), answer("## Goal\n摘要"), answer("第三答"))
 		s := compactingSession(t, faux, harness.InMemorySession(), harness.CompactionSettings{ContextWindow: 50, ReserveTokens: 10, KeepRecentTokens: 1})
-		ui := &recordingUI{}
-		s.BindUI(ui)
 		events := compactionEvents(s)
+		failures := failureEvents(s)
 		// Before the second prompt the window is already full, but one turn leaves nothing to summarize.
 		promptAll(t, s, "第一问", "第二问")
 		if got := events(); len(got) != 0 {
@@ -792,8 +810,9 @@ func TestAgentSessionAutoCompacts(t *testing.T) {
 		if !reflect.DeepEqual(calls[3].Messages, wantMessages) {
 			t.Errorf("the third prompt's request carried\n%#v\nwant\n%#v", calls[3].Messages, wantMessages)
 		}
-		if notices := ui.all(); len(notices) != 0 {
-			t.Errorf("UI was told %q", notices)
+		// Nothing to compact before the second prompt is no failure.
+		if got := failures(); len(got) != 0 {
+			t.Errorf("subscriber saw failures %+v", got)
 		}
 	})
 
@@ -818,10 +837,15 @@ func TestAgentSessionAutoCompactionFailureStillRuns(t *testing.T) {
 	ui := &recordingUI{}
 	s.BindUI(ui)
 	events := compactionEvents(s)
+	failures := failureEvents(s)
 	promptAll(t, s, "第一问", "第二问", "第三问")
 
-	if got, want := ui.all(), []string{"auto-compaction failed: summarize: openai: HTTP 500"}; !slices.Equal(got, want) {
-		t.Errorf("UI was told %q, want %q", got, want)
+	if got, want := failures(), []harness.CompactionFailedEvent{{Error: "summarize: openai: HTTP 500"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("subscriber saw failures %+v, want %+v", got, want)
+	}
+	// One path for every mode: the event, not a UI notice.
+	if notices := ui.all(); len(notices) != 0 {
+		t.Errorf("UI was told %q", notices)
 	}
 	if got := events(); len(got) != 0 {
 		t.Errorf("subscriber saw %+v", got)
@@ -829,5 +853,106 @@ func TestAgentSessionAutoCompactionFailureStillRuns(t *testing.T) {
 	calls := faux.Calls()
 	if len(calls) != 4 || calls[3].Messages[0] != (ai.UserMessage{Text: "第一问"}) {
 		t.Errorf("the run after the failed compaction did not carry the whole conversation: %d calls", len(calls))
+	}
+}
+
+func TestAgentSessionCancelDuringAutoCompactionStops(t *testing.T) {
+	faux := ai.NewFaux(longAnswer("第一答"), longAnswer("第二答"), answer("不会用到"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The user presses Ctrl+C while the summary is being written.
+	stream := func(ctx2 context.Context, req ai.Context) iter.Seq[ai.AssistantEvent] {
+		if len(req.Tools) == 0 {
+			cancel()
+		}
+		return faux.Stream(ctx2, req)
+	}
+	dir := t.TempDir()
+	local := localEnv(t, dir)
+	s, err := harness.CreateAgentSession(harness.SessionOptions{
+		Cwd: dir, Stream: stream, Tools: tools.Coding(local), ContextCeiling: dir,
+		Session: harness.InMemorySession(), Env: local,
+		Compaction: harness.CompactionSettings{ContextWindow: 50, ReserveTokens: 10, KeepRecentTokens: 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failures := failureEvents(s)
+	promptAll(t, s, "第一问", "第二问")
+	before := s.Messages()
+
+	err = s.Prompt(ctx, "第三问")
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "automatic compaction") {
+		t.Errorf("Prompt returned %v, want the cancellation during automatic compaction", err)
+	}
+	if got := s.Messages(); !reflect.DeepEqual(got, before) {
+		t.Errorf("the transcript changed: the message was sent after all: %#v", got[len(before):])
+	}
+	if n := len(faux.Calls()); n != 2 {
+		t.Errorf("model was called %d times, want 2: no run after the cancelled compaction", n)
+	}
+	if got := failures(); len(got) != 0 {
+		t.Errorf("subscriber saw %+v; a cancellation is no failure", got)
+	}
+}
+
+func TestAgentSessionSecondCompactionBuildsOnTheFirst(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	faux := ai.NewFaux(answer("第一答"), answer("第二答"), answer("第三答"), answer("摘要一"), answer("第四答"), answer("摘要二"))
+	s := compactingSession(t, faux, openSession(t, path), keepLastTurn)
+	promptAll(t, s, "第一问", "第二问", "第三问")
+	if _, err := s.Compact(context.Background(), ""); err != nil {
+		t.Fatalf("first Compact returned %v", err)
+	}
+	promptAll(t, s, "第四问")
+	if _, err := s.Compact(context.Background(), ""); err != nil {
+		t.Fatalf("second Compact returned %v", err)
+	}
+
+	// The second summary covers what the first one kept verbatim, on top of the first summary.
+	text := faux.Calls()[5].Messages[0].(ai.UserMessage).Text
+	for _, want := range []string{"<previous-summary>\n摘要一\n</previous-summary>", "<conversation>\n[User] 第三问\n[Assistant] 第三答\n</conversation>"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the second summary request lacks %q:\n%s", want, text)
+		}
+	}
+	want := []ai.Role{harness.RoleCompactionSummary, ai.RoleUser, ai.RoleAssistant}
+	for name, messages := range map[string][]agent.AgentMessage{"Messages()": s.Messages(), "reopened BuildContext()": openSession(t, path).BuildContext()} {
+		var roles []ai.Role
+		for _, m := range messages {
+			roles = append(roles, m.Role())
+		}
+		if !slices.Equal(roles, want) || messages[0] != (harness.CompactionSummaryMessage{Summary: "摘要二", TokensBefore: messages[0].(harness.CompactionSummaryMessage).TokensBefore}) || messages[1] != (ai.UserMessage{Text: "第四问"}) {
+			t.Errorf("%s = %#v, want the second summary, then 第四问 and its answer", name, messages)
+		}
+	}
+}
+
+func TestAgentSessionDoesNotCompactAgainRightAfter(t *testing.T) {
+	dir := t.TempDir()
+	local := localEnv(t, dir)
+	// The third answer fails, so no fresh usage count follows the compaction before the fourth prompt.
+	failed := ai.AssistantMessage{StopReason: ai.StopReasonError, ErrorMessage: "openai: HTTP 500"}
+	faux := ai.NewFaux(longAnswer("第一答"), longAnswer("第二答"), answer("## Goal\n摘要"), failed, answer("第四答"))
+	opts := harness.SessionOptions{Cwd: dir, Stream: faux.Stream, Tools: nil, ContextCeiling: dir, Session: harness.InMemorySession(), Env: local}
+	// The window leaves 130 tokens beside the system prompt: one long answer fits, two do not,
+	// and the summary with the kept turn fits again. The kept second answer's usage counted
+	// both long answers; taken as the size, it would make the fourth prompt compact again.
+	probe, err := harness.CreateAgentSession(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.Compaction = harness.CompactionSettings{ContextWindow: ai.EstimateTokens(probe.SystemPrompt()) + 130, ReserveTokens: 0, KeepRecentTokens: 1}
+	s, err := harness.CreateAgentSession(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := compactionEvents(s)
+	promptAll(t, s, "第一问", "第二问", "第三问", "第四问")
+	if got := events(); len(got) != 1 {
+		t.Errorf("subscriber saw %+v, want exactly one compaction, before the third prompt", got)
+	}
+	if got := lastMessage(faux.Calls()[len(faux.Calls())-1]); got != (ai.UserMessage{Text: "第四问"}) {
+		t.Errorf("the last request ends with %#v, want the fourth prompt, not a second summary request", got)
 	}
 }

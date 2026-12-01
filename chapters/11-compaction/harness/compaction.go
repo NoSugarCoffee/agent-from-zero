@@ -44,6 +44,15 @@ type CompactionEndEvent struct {
 // Type returns "compaction_end".
 func (CompactionEndEvent) Type() string { return "compaction_end" }
 
+// CompactionFailedEvent is "compaction_failed": an automatic compaction failed and the run went
+// ahead without it. Nothing was recorded. A failed /compact is the error Compact returns instead.
+type CompactionFailedEvent struct {
+	Error string
+}
+
+// Type returns "compaction_failed".
+func (CompactionFailedEvent) Type() string { return "compaction_failed" }
+
 // EstimateContextTokens estimates what messages cost: the usage of the last assistant message that
 // reported one (input plus output), plus a rune/4 estimate of every message after it. Assistant
 // messages that ended in error or aborted are skipped as a usage source.

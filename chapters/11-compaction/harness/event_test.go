@@ -14,6 +14,8 @@ func TestMarshalEvent(t *testing.T) {
 	}{
 		{harness.CompactionEndEvent{TokensBefore: 1234, TokensAfter: 321, Reason: harness.CompactionThreshold},
 			`{"type":"compaction_end","tokensBefore":1234,"tokensAfter":321,"reason":"threshold"}`},
+		{harness.CompactionFailedEvent{Error: "summarize: openai: HTTP 500 <x> & y"},
+			`{"type":"compaction_failed","error":"summarize: openai: HTTP 500 <x> & y"}`},
 		// Every other event is the agent's, encoded as agent.MarshalEvent does.
 		{agent.AgentStart{}, `{"type":"agent_start"}`},
 	}
