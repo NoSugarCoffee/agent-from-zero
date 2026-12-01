@@ -292,7 +292,7 @@ Use the read tool to load a skill's file when the task matches its description.
 检查第 3 章的 README，重点看错别字。逐条列出问题和所在的行。
 ```
 
-这回是六个参数，`$4` 只拿到 `错别字`，后面的 `和`、`链接` 是 `$5`、`$6`，模板里没用到，就丢了。想让带空格的话成为一个参数，就加引号。两次的最后一行都是同一句说明，它讲的是切分的规矩，不针对哪个命令。改回去。
+这回是六个参数，`$4` 只拿到 `错别字`，后面的 `和`、`链接` 是 `$5`、`$6`，模板里没用到，就丢了。想让带空格的话成为一个参数，就加引号。两次的最后一行都是同一句说明（第二次也一样，这里没有贴），它讲的是切分的规矩，不针对哪个命令。改回去。
 
 ### 试验 6：在交互模式里敲
 
@@ -793,7 +793,7 @@ ok  	afz/tools	7.116s
 
 **pi 选择了引号只在参数开头才算数，理由是词里的撇号要保持原样。** 源码注释写着[引号只在一个参数的开头才开始引用，所以词里的撇号保持字面](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/prompt-templates.ts#L47)，文档举的例子是 [`doesn't`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/prompt-templates.md#L49)。我们照 shell 的规矩，引号在词中间也算，`/review doesn't work` 里的 `'` 会开始一段引号，一直到结尾。没有闭合的引号，pi [把引号当普通字符，从那里重新解析](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/prompt-templates.ts#L63)；引号里 `\"` 是一个字面的引号。模板描述的缺省值同样取第一个非空行的前 60 个字符，[截断时 pi 在后面加 `...`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/prompt-templates.ts#L159)，我们不加。
 
-**模板占了内置命令的名字，pi 不给诊断。** pi 只对[和内置命令重名的扩展命令给警告](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L836)。交互模式的提交处理先逐个比较内置命令，然后才交给 `prompt`。比如 [`/compact` 带不带参数都先被拦下](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3522)，所以一个叫 `compact.md` 的模板在交互模式里运行不到。有的内置命令只拦完全相同的一行，比如 [`/tree`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3496)，`/tree 参数` 会交给 `prompt`，照常展开同名的模板。我们在加载时就跳过它，说一声。模板之间重名，pi [先到的留下，记一条冲突](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/resource-loader.ts#L1200)；我们的模板只来自一个目录，文件名不会重复。
+**模板占了内置命令的名字，pi 不给诊断。** pi 只对[和内置命令重名的扩展命令给警告](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L836)。交互模式的提交处理先逐个比较内置命令，然后才交给 `prompt`。比如 [`/compact` 带不带参数都先被拦下](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3522)，所以一个叫 `compact.md` 的模板在交互模式里运行不到。有的内置命令只拦完全相同的一行，比如 [`/tree`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3496)，`/tree 参数` 会交给 `prompt`，照常展开同名的模板。我们在加载时就跳过和内置命令重名的模板，说一声。模板之间重名，pi [先到的留下，记一条冲突](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/resource-loader.ts#L1200)；我们的模板只来自一个目录，文件名不会重复。
 
 **pi 有 `/reload`。** 文档说会话中途改了技能或模板，[运行 `/reload`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/skills.md#L89)。我们没有，旁白 2 说了要重启的情况。
 
