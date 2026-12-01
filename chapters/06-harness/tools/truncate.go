@@ -13,17 +13,22 @@ const (
 
 // Truncation is what a cut kept. Line numbers are 1-based and count lines of the input.
 type Truncation struct {
-	Text       string
-	Truncated  bool
-	TotalLines int
-	FirstLine  int // 0 when nothing was kept
-	LastLine   int
+	Text        string
+	Truncated   bool
+	TotalLines  int
+	FirstLine   int // 0 when nothing was kept
+	LastLine    int
+	PartialLine bool // the only kept line was cut inside it
 }
 
 // TruncateHead keeps whole lines from the start until either limit would be exceeded.
+// A limit of 0 or less keeps nothing.
 func TruncateHead(text string, maxLines, maxBytes int) Truncation {
 	lines := splitLines(text)
 	total := len(lines)
+	if maxLines <= 0 || maxBytes <= 0 {
+		return Truncation{Truncated: total > 0, TotalLines: total}
+	}
 	kept, size := 0, 0
 	for kept < total && kept < maxLines && size+len(lines[kept]) <= maxBytes {
 		size += len(lines[kept])
@@ -35,7 +40,7 @@ func TruncateHead(text string, maxLines, maxBytes int) Truncation {
 		for end > 0 && !utf8.RuneStart(lines[0][end]) {
 			end--
 		}
-		return Truncation{Text: lines[0][:end], Truncated: true, TotalLines: total, FirstLine: 1, LastLine: 1}
+		return Truncation{Text: lines[0][:end], Truncated: true, TotalLines: total, FirstLine: 1, LastLine: 1, PartialLine: true}
 	}
 	result := Truncation{Text: text[:size], Truncated: kept < total, TotalLines: total}
 	if kept > 0 {
@@ -45,9 +50,13 @@ func TruncateHead(text string, maxLines, maxBytes int) Truncation {
 }
 
 // TruncateTail keeps whole lines from the end until either limit would be exceeded.
+// A limit of 0 or less keeps nothing.
 func TruncateTail(text string, maxLines, maxBytes int) Truncation {
 	lines := splitLines(text)
 	total := len(lines)
+	if maxLines <= 0 || maxBytes <= 0 {
+		return Truncation{Truncated: total > 0, TotalLines: total}
+	}
 	kept, size := 0, 0
 	for kept < total && kept < maxLines && size+len(lines[total-1-kept]) <= maxBytes {
 		size += len(lines[total-1-kept])
@@ -60,7 +69,7 @@ func TruncateTail(text string, maxLines, maxBytes int) Truncation {
 		for start < len(last) && !utf8.RuneStart(last[start]) {
 			start++
 		}
-		return Truncation{Text: last[start:], Truncated: true, TotalLines: total, FirstLine: total, LastLine: total}
+		return Truncation{Text: last[start:], Truncated: true, TotalLines: total, FirstLine: total, LastLine: total, PartialLine: true}
 	}
 	result := Truncation{Text: text[len(text)-size:], Truncated: kept < total, TotalLines: total}
 	if kept > 0 {

@@ -108,10 +108,10 @@ func TestBashAbortKillsTheProcessGroup(t *testing.T) {
 func TestBashDoesNotWaitForBackgroundChildren(t *testing.T) {
 	// $! is printed so that the test can kill the sleep it leaves behind.
 	got := bashWithin(t, context.Background(), 3*time.Second, `{"command":"sleep 30 & echo started $!"}`)
-	firstPID(t, got.Text)
 	if got.IsError || !strings.Contains(got.Text, "started") {
 		t.Fatalf("%+v", got)
 	}
+	firstPID(t, got.Text)
 }
 
 func TestBashKeepsOnlyTheTailOfEndlessOutput(t *testing.T) {
@@ -129,6 +129,20 @@ func TestBashTruncationNotice(t *testing.T) {
 	if got.IsError || !strings.HasSuffix(got.Text, "[Showing lines 1001-3000 of 3000.]") ||
 		!strings.HasPrefix(got.Text, "1001\n") {
 		t.Fatalf("error=%v head %q tail %q", got.IsError, got.Text[:min(20, len(got.Text))], got.Text[max(0, len(got.Text)-60):])
+	}
+}
+
+func TestBashFlagsACutLastLine(t *testing.T) {
+	got := runBash(context.Background(), t.TempDir(), `{"command":"head -c 200000 /dev/zero | tr '\\0' a"}`)
+	const note = "\n\n[The last line of the output is longer than 50KB; only its end is shown.]"
+	if got.IsError || got.Text != strings.Repeat("a", tools.MaxBytes)+note {
+		t.Fatalf("error=%v, %d bytes, tail %q", got.IsError, len(got.Text), got.Text[max(0, len(got.Text)-120):])
+	}
+}
+
+func TestBashRejectsNegativeTimeout(t *testing.T) {
+	if got := runBash(context.Background(), t.TempDir(), `{"command":"true","timeout":-1}`); !got.IsError || got.Text != "timeout must not be negative" {
+		t.Fatalf("%+v", got)
 	}
 }
 

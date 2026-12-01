@@ -59,10 +59,25 @@ func TestTruncateNeverSplitsARune(t *testing.T) {
 
 func TestTruncateOneHugeLine(t *testing.T) {
 	line := strings.Repeat("a", 200*1024)
-	if got := tools.TruncateHead(line, tools.MaxLines, tools.MaxBytes); len(got.Text) != tools.MaxBytes {
-		t.Fatalf("head kept %d bytes, want %d", len(got.Text), tools.MaxBytes)
+	if got := tools.TruncateHead(line, tools.MaxLines, tools.MaxBytes); len(got.Text) != tools.MaxBytes || !got.PartialLine {
+		t.Fatalf("head kept %d bytes (want %d), PartialLine %v", len(got.Text), tools.MaxBytes, got.PartialLine)
 	}
-	if got := tools.TruncateTail(line, tools.MaxLines, tools.MaxBytes); len(got.Text) != tools.MaxBytes {
-		t.Fatalf("tail kept %d bytes, want %d", len(got.Text), tools.MaxBytes)
+	if got := tools.TruncateTail(line, tools.MaxLines, tools.MaxBytes); len(got.Text) != tools.MaxBytes || !got.PartialLine {
+		t.Fatalf("tail kept %d bytes (want %d), PartialLine %v", len(got.Text), tools.MaxBytes, got.PartialLine)
+	}
+}
+
+func TestTruncateNonPositiveLimitKeepsNothing(t *testing.T) {
+	want := tools.Truncation{Truncated: true, TotalLines: 3}
+	for _, limits := range [][2]int{{0, 100}, {10, 0}, {-1, 100}, {10, -1}} {
+		if got := tools.TruncateHead("a\nb\nc\n", limits[0], limits[1]); got != want {
+			t.Errorf("head %v: got %+v", limits, got)
+		}
+		if got := tools.TruncateTail("a\nb\nc\n", limits[0], limits[1]); got != want {
+			t.Errorf("tail %v: got %+v", limits, got)
+		}
+	}
+	if got := tools.TruncateHead("", 0, 0); got != (tools.Truncation{}) {
+		t.Errorf("empty: got %+v", got)
 	}
 }

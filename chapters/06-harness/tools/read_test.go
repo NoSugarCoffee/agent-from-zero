@@ -87,3 +87,42 @@ func TestReadTruncatesLongFiles(t *testing.T) {
 		t.Fatalf("got error=%v, tail %q", got.IsError, got.Text[max(0, len(got.Text)-80):])
 	}
 }
+
+func TestReadFlagsACutLine(t *testing.T) {
+	root := t.TempDir()
+	huge := strings.Repeat("a", 200*1024)
+	const cutNote = "[Line 1 is longer than 50KB; only its first 50KB is shown. Use bash to read the rest of it.]"
+	if err := os.WriteFile(filepath.Join(root, "one.txt"), []byte(huge), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "three.txt"), []byte(huge+"\nb\nc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	read := []agent.Tool{tools.NewRead(root)}
+	run := func(args string) ai.ToolResultMessage {
+		return agent.RunToolCall(context.Background(), read, ai.ToolCall{ID: "c", Name: "read", Arguments: []byte(args)})
+	}
+
+	prefix := huge[:tools.MaxBytes]
+	if got := run(`{"path":"one.txt"}`); got.IsError || got.Text != prefix+"\n\n"+cutNote {
+		t.Fatalf("one line: error=%v tail %q", got.IsError, got.Text[max(0, len(got.Text)-150):])
+	}
+	want := prefix + "\n\n" + cutNote + "\n[Showing lines 1-1 of 3. Use offset=2 to continue.]"
+	if got := run(`{"path":"three.txt"}`); got.IsError || got.Text != want {
+		t.Fatalf("three lines: error=%v tail %q", got.IsError, got.Text[max(0, len(got.Text)-200):])
+	}
+}
+
+func TestReadRejectsNegativeOffsetAndLimit(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	read := []agent.Tool{tools.NewRead(root)}
+	for _, args := range []string{`{"path":"a.txt","offset":-1}`, `{"path":"a.txt","limit":-1}`} {
+		got := agent.RunToolCall(context.Background(), read, ai.ToolCall{ID: "c", Name: "read", Arguments: []byte(args)})
+		if !got.IsError || got.Text != "offset and limit must not be negative" {
+			t.Errorf("%s: %+v", args, got)
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"strings"
 	"syscall"
 	"time"
 
@@ -119,10 +120,17 @@ func NewBash(root string) agent.Tool {
 			if text == "" {
 				text = "(no output)"
 			}
+			var notes []string
 			// The buffer may already have dropped lines that the cut never saw, so count from the command's total.
 			if shown := cut.LastLine - cut.FirstLine + 1; cut.FirstLine > 0 && shown < result.TotalLines {
-				text = withNote(text, fmt.Sprintf("[Showing lines %d-%d of %d.]",
+				notes = append(notes, fmt.Sprintf("[Showing lines %d-%d of %d.]",
 					result.TotalLines-shown+1, result.TotalLines, result.TotalLines))
+			}
+			if cut.PartialLine {
+				notes = append(notes, "[The last line of the output is longer than 50KB; only its end is shown.]")
+			}
+			if len(notes) > 0 {
+				text = withNote(text, strings.Join(notes, "\n"))
 			}
 
 			switch {

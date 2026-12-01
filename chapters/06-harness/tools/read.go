@@ -42,11 +42,20 @@ func NewRead(root string) agent.Tool {
 
 			cut := TruncateHead(strings.Join(lines[start:end], ""), MaxLines, MaxBytes)
 			lastShown := start + cut.LastLine
-			if lastShown >= len(lines) {
+			// The model cannot tell a cut file from a short one unless it is told,
+			// and it may edit from content it wrongly thinks is complete.
+			var notes []string
+			if cut.PartialLine {
+				notes = append(notes, fmt.Sprintf(
+					"[Line %d is longer than 50KB; only its first 50KB is shown. Use bash to read the rest of it.]", start+1))
+			}
+			if lastShown < len(lines) {
+				notes = append(notes, fmt.Sprintf("[Showing lines %d-%d of %d. Use offset=%d to continue.]",
+					start+1, lastShown, len(lines), lastShown+1))
+			}
+			if len(notes) == 0 {
 				return cut.Text, nil
 			}
-			// The model cannot tell a cut file from a short one unless it is told where to go on.
-			return withNote(cut.Text, fmt.Sprintf("[Showing lines %d-%d of %d. Use offset=%d to continue.]",
-				start+1, lastShown, len(lines), lastShown+1)), nil
+			return withNote(cut.Text, strings.Join(notes, "\n")), nil
 		})
 }
