@@ -649,7 +649,7 @@ func TestRunInteractiveFromStdin(t *testing.T) // 没有 -p，Stdin 是 "你好\
 
 - [ ] **Step 5: 改写 `demo/main.go`。**
   - 默认：`== JSON 模式 ==`，在放有 `hello.sh` 的临时目录里，脚本是「读 `hello.sh`，再回答」，`RunJSON` 写到标准输出。
-  - `go run ./demo -i`：交互模式，背后是一个假模型：按顺序循环使用三条写好的回答，其中一条先调用 `read`，每个事件之间停 40 毫秒，这样来得及试插话和 Ctrl+C。这个入口的输出不进 README 的 `demo` 块。
+  - `go run ./demo -i`：交互模式，背后是一个假模型：按顺序循环使用三条写好的回答，其中一条先调用 `read`；每个事件之间停 300 毫秒，每条回答长到一次运行持续 6 到 10 秒，这样来得及试插话和 Ctrl+C。停顿在 `ctx` 取消时立刻结束。这个入口的输出不进 README 的 `demo` 块。
 
 - [ ] **Step 6: 提交。**
 
