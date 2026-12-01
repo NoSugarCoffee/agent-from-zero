@@ -417,7 +417,8 @@ func newHomePage(siteMap Map, chapters []Chapter, openers map[string]string, des
 			if block.Key == shown {
 				view.Class += " on"
 			}
-			home.Done = home.Done && written[block.Key]
+			// A told block is finished by design: its closing chapter describes it without coding it.
+			home.Done = home.Done && (written[block.Key] || entry.Told)
 			home.Blocks = append(home.Blocks, view)
 		}
 		page.Layers = append(page.Layers, home)

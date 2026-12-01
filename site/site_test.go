@@ -674,7 +674,7 @@ func TestHomeMarksWrittenBlocks(t *testing.T) {
 				continue
 			}
 			entry := siteMap.Entries[block.Key]
-			done = done && written[block.Key]
+			done = done && (written[block.Key] || entry.Told)
 			if written[block.Key] != strings.Contains(class, " written ") || written[block.Key] == strings.Contains(class, " todo ") {
 				t.Errorf("block %q: class %q, written=%v", block.Name, class, written[block.Key])
 			}
@@ -684,8 +684,11 @@ func TestHomeMarksWrittenBlocks(t *testing.T) {
 		}
 		layerDone[layer.Name] = done
 	}
-	if !layerDone["模型层"] || layerDone["界面"] {
-		t.Fatalf("real data should have 模型层 done and 界面 not: %v", layerDone)
+	// Every block is written or told, so no layer is left unfinished.
+	for name, done := range layerDone {
+		if !done {
+			t.Errorf("layer %q should show 写好了: %v", name, layerDone)
+		}
 	}
 
 	layers := layerMarkup.FindAllStringSubmatch(markup, -1)
@@ -912,5 +915,27 @@ func TestDescriptionIsTheFirstPlainSentence(t *testing.T) {
 		if got := Describe([]byte(c.source)); got != c.want {
 			t.Errorf("Describe(%q) = %q, want %q", c.source, got, c.want)
 		}
+	}
+}
+
+func TestLayerIsDoneWhenEveryBlockIsWrittenOrTold(t *testing.T) {
+	siteMap := Map{
+		Layers: []Layer{
+			{Name: "完成", Blocks: []Block{{Name: "甲", Key: "a"}, {Name: "乙", Key: "told"}}},
+			{Name: "未完", Blocks: []Block{{Name: "甲", Key: "a"}, {Name: "丙", Key: "todo"}}},
+		},
+		Entries: map[string]Entry{
+			"a":    {Chapters: []string{"01-a"}},
+			"told": {Chapters: []string{"02-end"}, Told: true},
+			"todo": {Chapters: []string{"03-later"}},
+		},
+	}
+	chapters := []Chapter{{Dir: "01-a"}, {Dir: "02-end"}}
+	page := newHomePage(siteMap, chapters, map[string]string{}, "")
+	if !page.Layers[0].Done {
+		t.Errorf("a layer of written and told blocks must be done")
+	}
+	if page.Layers[1].Done {
+		t.Errorf("a layer with an unwritten block that is not told must not be done")
 	}
 }
