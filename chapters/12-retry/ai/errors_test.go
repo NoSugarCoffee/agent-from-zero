@@ -20,6 +20,8 @@ func TestIsRetryableAndOverflow(t *testing.T) {
 		{"connection reset", "openai: reading the stream failed: read tcp 127.0.0.1:50000->127.0.0.1:443: read: connection reset by peer", true, false},
 		{"unexpected EOF", `openai: request failed: Post "https://api.example.com/v1/chat/completions": EOF`, true, false},
 		{"stream cut", errStreamCut, true, false},
+		{"insufficient capacity", `openai: HTTP 503: {"error":{"message":"insufficient capacity, try again shortly"}}`, true, false},
+		{"request too large", `openai: HTTP 429: {"error":{"message":"Request too large for gpt-4o in organization org-x on tokens per min (TPM): Limit 30000, Requested 45000.","type":"tokens"}}`, false, false},
 		{"quota", `openai: HTTP 429: {"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota"}}`, false, false},
 		{"billing", `openai: HTTP 402: {"error":{"message":"Billing hard limit has been reached"}}`, false, false},
 		{"context length", `openai: HTTP 400: {"error":{"message":"This model's maximum context length is 128000 tokens. However, your messages resulted in 130000 tokens.","code":"context_length_exceeded"}}`, false, true},

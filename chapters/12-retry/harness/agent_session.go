@@ -203,7 +203,9 @@ func (s *AgentSession) finishRun(err error) error {
 // Messages; an error means the run could not start or its messages could not be saved.
 //
 // A run that fails is recovered before Prompt returns: a context overflow is compacted once and
-// retried, a retryable error is retried as Retry settings say. Abort stops either.
+// retried, a retryable error is retried as Retry settings say. Abort stops either. The Agent is
+// idle while a retry waits, so another Prompt may start a run then; the pending retry gives up
+// (auto_retry_end with finalError "retry cancelled: another run started").
 //
 // Text that names a registered command, "/name rest of the line", runs that command
 // instead, with the rest trimmed as its arguments, and returns the command's error.

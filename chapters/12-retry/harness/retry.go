@@ -46,6 +46,9 @@ func (AutoRetryEndEvent) Type() string { return "auto_retry_end" }
 // retryCancelled is the FinalError of retries that Abort or a cancelled ctx stopped.
 const retryCancelled = "retry cancelled"
 
+// retryPreempted is the FinalError of retries given up because another run started during the wait.
+const retryPreempted = "retry cancelled: another run started"
+
 // recoverFromFailure runs after a run of Prompt or Continue. While the transcript ends in a failed
 // answer, it compacts once for a context overflow and waits and retries for a retryable error;
 // any other failure stays as it is. aborted is the abort signal taken before the run, so an
@@ -76,7 +79,12 @@ func (s *AgentSession) recoverFromFailure(ctx context.Context, aborted <-chan st
 		switch {
 		case !failed:
 			if attempt > 0 {
-				s.emit(AutoRetryEndEvent{Success: true, Attempt: attempt})
+				// An aborted retry is the user stopping it, not a success.
+				if last.StopReason == ai.StopReasonAborted {
+					s.emit(AutoRetryEndEvent{Success: false, Attempt: attempt, FinalError: retryCancelled})
+				} else {
+					s.emit(AutoRetryEndEvent{Success: true, Attempt: attempt})
+				}
 			}
 			return nil
 		case ai.IsContextOverflow(last):
@@ -104,13 +112,20 @@ func (s *AgentSession) recoverFromFailure(ctx context.Context, aborted <-chan st
 		}
 		// A new run on the same path: saved like any other, and the failed answer before it is
 		// left out of the request by the model layer.
-		if err := s.finishRun(s.agent.Retry(ctx)); err != nil {
+		err := s.agent.Retry(ctx)
+		// The Agent is idle during the wait, so a Prompt may have started a run meanwhile; its
+		// messages now follow the failed answer, and retrying after them would answer the wrong turn.
+		if errors.Is(err, agent.ErrBusy) {
+			s.endRetries(attempt, retryPreempted)
+			return nil
+		}
+		if err := s.finishRun(err); err != nil {
 			return err
 		}
 	}
 }
 
-// lastFailure returns the last message when it is an assistant message that ended in error.
+// lastFailure returns the last message when it is an assistant message, and reports whether it ended in error.
 func lastFailure(messages []agent.AgentMessage) (ai.AssistantMessage, bool) {
 	if len(messages) == 0 {
 		return ai.AssistantMessage{}, false

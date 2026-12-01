@@ -10,7 +10,8 @@ func IsRetryable(m AssistantMessage) bool {
 		return false
 	}
 	text := strings.ToLower(m.ErrorMessage)
-	// An exhausted quota often comes as HTTP 429 too, but waiting a minute does not refill it.
+	// An exhausted quota often comes as HTTP 429 too, but waiting a minute does not refill it; nor
+	// does it shrink a request larger than the per-minute token limit.
 	if containsAny(text, notRetryable) {
 		return false
 	}
@@ -24,7 +25,8 @@ func IsContextOverflow(m AssistantMessage) bool {
 }
 
 var (
-	notRetryable = []string{"quota", "billing", "insufficient"}
+	// "insufficient" alone would also catch "insufficient capacity", an overload worth retrying.
+	notRetryable = []string{"insufficient_quota", "quota", "billing", "request too large"}
 	retryable    = []string{
 		"http 429", "http 500", "http 502", "http 503", "http 504",
 		"rate limit", "overloaded", "timeout", "connection reset", "connection refused", "eof",

@@ -3,6 +3,7 @@ package harness_test
 import (
 	"context"
 	"encoding/json"
+	"iter"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -448,5 +449,84 @@ func TestAgentSessionRetriesAfterContinue(t *testing.T) {
 	messages := s.Messages()
 	if last := messages[len(messages)-1].(ai.AssistantMessage); last.Text() != "排队的回答" {
 		t.Errorf("the transcript ends with %#v, want the retried answer", last)
+	}
+}
+
+func TestAgentSessionAbortDuringTheRetriedRun(t *testing.T) {
+	faux := ai.NewFaux(failure("openai: HTTP 503: a"), answer("不会用到"))
+	s := retrySession(t, faux.Stream, harness.InMemorySession(), retrySettings(&sleeps{}), harness.CompactionSettings{})
+	events := retryEvents(t, s)
+	retrying := false
+	s.Subscribe(func(e agent.AgentEvent) {
+		switch e.Type() {
+		case "auto_retry_start":
+			retrying = true
+		case "agent_start":
+			if retrying {
+				s.Abort()
+			}
+		}
+	})
+	promptAll(t, s, "你好")
+	want := []string{
+		`{"type":"auto_retry_start","attempt":1,"maxAttempts":3,"delayMs":2000,"errorMessage":"openai: HTTP 503: a"}`,
+		`{"type":"auto_retry_end","success":false,"attempt":1,"finalError":"retry cancelled"}`,
+	}
+	if got := events(); !slices.Equal(got, want) {
+		t.Errorf("events:\n got %q\nwant %q", got, want)
+	}
+	messages := s.Messages()
+	if last := messages[len(messages)-1].(ai.AssistantMessage); last.StopReason != ai.StopReasonAborted {
+		t.Errorf("the transcript ends with %#v, want the aborted retry", last)
+	}
+}
+
+func TestAgentSessionRetriesInsufficientCapacity(t *testing.T) {
+	faux := ai.NewFaux(failure(`openai: HTTP 503: {"error":{"message":"insufficient capacity, try again shortly"}}`), answer("好了"))
+	var slept sleeps
+	s := retrySession(t, faux.Stream, harness.InMemorySession(), retrySettings(&slept), harness.CompactionSettings{})
+	promptAll(t, s, "你好")
+	if n := len(faux.Calls()); n != 2 || len(slept.all()) != 1 {
+		t.Errorf("model was called %d times after %d waits, want 2 after 1", n, len(slept.all()))
+	}
+}
+
+func TestAgentSessionPromptDuringTheWaitPreemptsTheRetry(t *testing.T) {
+	faux := ai.NewFaux(failure("openai: HTTP 503: a"), answer("第二问的回答"))
+	release := make(chan struct{})
+	// The second prompt's request waits for release, so its run is active when the retry would start.
+	stream := func(ctx context.Context, req ai.Context) iter.Seq[ai.AssistantEvent] {
+		if len(req.Messages) > 1 {
+			<-release
+		}
+		return faux.Stream(ctx, req)
+	}
+	var s *harness.AgentSession
+	second := make(chan error, 1)
+	slept := sleeps{done: func(ctx context.Context) error {
+		go func() { second <- s.Prompt(context.Background(), "第二问") }()
+		for !s.IsStreaming() {
+			time.Sleep(time.Millisecond)
+		}
+		return nil
+	}}
+	s = retrySession(t, stream, harness.InMemorySession(), retrySettings(&slept), harness.CompactionSettings{})
+	events := retryEvents(t, s)
+	if err := s.Prompt(context.Background(), "第一问"); err != nil {
+		t.Fatalf("the first Prompt returned %v, want nil: its retry gave up", err)
+	}
+	want := []string{
+		`{"type":"auto_retry_start","attempt":1,"maxAttempts":3,"delayMs":2000,"errorMessage":"openai: HTTP 503: a"}`,
+		`{"type":"auto_retry_end","success":false,"attempt":1,"finalError":"retry cancelled: another run started"}`,
+	}
+	if got := events(); !slices.Equal(got, want) {
+		t.Errorf("events:\n got %q\nwant %q", got, want)
+	}
+	close(release)
+	if err := <-second; err != nil {
+		t.Fatalf("the second Prompt returned %v", err)
+	}
+	if n := len(faux.Calls()); n != 2 {
+		t.Errorf("model was called %d times, want 2: the failed request and the second prompt", n)
 	}
 }

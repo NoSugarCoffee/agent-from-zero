@@ -1098,3 +1098,20 @@ func TestInteractiveInterruptEndsTheRetryWait(t *testing.T) {
 	r.closeInput()
 	r.waitNil()
 }
+
+func TestInteractiveShowsOverflowCompaction(t *testing.T) {
+	overflow := ai.AssistantMessage{StopReason: ai.StopReasonError, ErrorMessage: `openai: HTTP 400: {"error":{"code":"context_length_exceeded"}}`}
+	faux := ai.NewFaux(text("第一答"), text("第二答"), overflow, text("## Goal\n摘要"), text("第三答"))
+	settings := harness.CompactionSettings{ContextWindow: 100000, ReserveTokens: 0, KeepRecentTokens: 1}
+	r := startInteractive(t, context.Background(), compactingSession(t, faux.Stream, settings))
+
+	at := r.twoTurns()
+	r.write("第三问\n")
+	r.waitOutput("第三答\n", at)
+	r.closeInput()
+	r.waitNil()
+	shown := regexp.MustCompile(`\n\(上下文超出了窗口，已压缩后重试：\d+ → \d+ tokens\)\n第三答\n`)
+	if !shown.MatchString(r.out.String()) {
+		t.Errorf("Out does not show the overflow compaction before the answer:\n%s", r.out.String())
+	}
+}

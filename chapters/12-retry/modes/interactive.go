@@ -460,8 +460,11 @@ func (d *display) event(e agent.AgentEvent) {
 		}
 	case harness.CompactionEndEvent:
 		// A /compact is reported when it returns; only one the session started itself needs a line here.
-		if e.Reason != harness.CompactionManual {
+		switch e.Reason {
+		case harness.CompactionThreshold:
 			d.line(fmt.Sprintf("(上下文快满了，已自动压缩：%d → %d tokens)", e.TokensBefore, e.TokensAfter))
+		case harness.CompactionOverflow:
+			d.line(fmt.Sprintf("(上下文超出了窗口，已压缩后重试：%d → %d tokens)", e.TokensBefore, e.TokensAfter))
 		}
 	case harness.CompactionFailedEvent:
 		d.line("[通知] auto-compaction failed: " + e.Error)
