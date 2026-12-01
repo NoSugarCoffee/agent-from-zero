@@ -324,7 +324,7 @@ func NewRead(e env.ExecutionEnv) agent.Tool {
 			data, err := e.ReadFile(ctx, args.Path)
 ```
 
-第 6 章这里是 `os.ReadFile(resolve(root, args.Path))`。路径原样交给环境，相对路径怎么解析、越不越界，由环境决定。`write` 和 `edit` 同样换成 `e.WriteFile`，`bash` 换成 `e.Exec`。`tools/coding.go` 的 `Coding(e)` 用同一个环境造出四个工具。四个工具的文件里没有 import `os` 和 `os/exec`，返回给模型的文字和第 6 章一样。
+第 6 章这里是 `os.ReadFile(resolve(root, args.Path))`。路径原样交给环境，相对路径怎么解析、越不越界，由环境决定。`write` 和 `edit` 同样换成 `e.WriteFile`，`bash` 换成 `e.Exec`。工具自己只在一处还拼路径：第 6 章那把按文件排队的锁要一个键，`tools/coding.go` 的 `envPath` 把相对路径接在 `e.Cwd()` 后面当键，容器版里它就是 `/workspace` 下的路径。`tools/coding.go` 的 `Coding(e)` 用同一个环境造出四个工具。四个工具的文件里没有 import `os` 和 `os/exec`，返回给模型的文字和第 6 章一样。
 
 环境返回的错误，工具原样交给模型。demo 第一段那句 `path "../secret.txt" is outside the working directory /work; ...` 就是 `env/env.go` 里 `OutsideRootError` 的 `Error()` 拼出来的。
 
