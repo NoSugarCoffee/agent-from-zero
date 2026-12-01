@@ -1,117 +1,123 @@
-// Command demo runs the stateful Agent. By default it replays three scripted
-// runs offline (steering, a follow-up, an abort) and prints every event; with
-// --real it asks the endpoint named by AFZ_BASE_URL, AFZ_API_KEY and AFZ_MODEL
-// to answer a prompt using the read tool, and Ctrl+C aborts the run.
+// Command demo runs the harness offline against a scripted model: it prints the
+// system prompt a session builds from AGENTS.md, lets the agent edit and run a
+// shell script while printing every event, and answers one prompt in print mode.
 package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
+	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
 
 	"afz/agent"
 	"afz/ai"
+	"afz/harness"
+	"afz/modes"
 	"afz/tools"
 )
 
-const defaultPrompt = "读一下 go.mod，告诉我模块名"
-
 func main() {
-	useReal := flag.Bool("real", false, "run the agent against the real model named by AFZ_BASE_URL, AFZ_API_KEY and AFZ_MODEL")
-	flag.Parse()
-
-	if *useReal {
-		prompt := defaultPrompt
-		if flag.NArg() > 0 {
-			prompt = flag.Arg(0)
-		}
-		os.Exit(runReal(prompt))
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
-	os.Exit(runScripted())
 }
 
-func runScripted() int {
-	dir, err := os.MkdirTemp("", "afz-demo-")
+func run() error {
+	tmp, err := os.MkdirTemp("", "afz-demo-")
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+		return err
 	}
-	defer os.RemoveAll(dir)
-	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte("{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"), 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+	defer os.RemoveAll(tmp)
+	// On macOS the temp dir is reached through a symlink and OS errors name the
+	// resolved path; resolving once means one replacement hides every spelling.
+	dir, err := filepath.EvalSymlinks(tmp)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("用中文回答。\n"), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "hello.sh"), []byte("echo hello\n"), 0o644); err != nil {
+		return err
+	}
+	// The real temp path differs on every run; showing /work keeps the output identical.
+	out := &pathMasker{w: os.Stdout, path: dir, mask: "/work"}
+
+	editFaux := ai.NewFaux(
+		ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "read", Arguments: []byte(`{"path":"hello.sh"}`)}),
+		ai.FauxMessage(ai.ToolCall{ID: "call_2", Name: "edit", Arguments: []byte(`{"path":"hello.sh","oldText":"hello","newText":"你好"}`)}),
+		ai.FauxMessage(ai.ToolCall{ID: "call_3", Name: "bash", Arguments: []byte(`{"command":"sh hello.sh"}`)}),
+		ai.FauxMessage(ai.TextContent{Text: "改好了，运行输出是：你好"}),
+	)
+	s, err := newSession(dir, editFaux)
+	if err != nil {
+		return err
 	}
 
-	fmt.Println("== 插话 ==")
-	steerAgent := newPrintedAgent(ai.NewFaux(
-		ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "read", Arguments: []byte(`{"path":"package.json"}`)}),
-		ai.FauxMessage(ai.TextContent{Text: "name 是 demo，版本号是 1.0.0"}),
-	), []agent.Tool{tools.NewRead(dir)})
-	steerAgent.Subscribe(func(e agent.AgentEvent) {
-		if e.Type() == "tool_execution_start" {
-			steerAgent.Steer(ai.UserMessage{Text: "顺便告诉我版本号"})
-		}
-	})
-	promptPrinted(steerAgent, "package.json 里有什么？")
+	fmt.Fprintln(out, "== 系统提示词 ==")
+	fmt.Fprintln(out, s.SystemPrompt())
 
-	fmt.Println()
-	fmt.Println("== 后续消息 ==")
-	followUpAgent := newPrintedAgent(ai.NewFaux(
-		ai.FauxMessage(ai.TextContent{Text: "我是一个能读文件的助手。"}),
-		ai.FauxMessage(ai.TextContent{Text: "能读文件"}),
-	), nil)
-	followUpAgent.FollowUp(ai.UserMessage{Text: "用四个字总结"})
-	promptPrinted(followUpAgent, "介绍一下你自己")
-
-	fmt.Println()
-	fmt.Println("== 中断 ==")
-	longFaux := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "从前有座山，山里有座庙，庙里有个老和尚在给小和尚讲故事。"}))
-	longFaux.ChunkRunes = 2
-	abortAgent := newPrintedAgent(longFaux, nil)
-	// Aborting at a fixed event, not on a timer, keeps the output the same on every run.
-	updates := 0
-	abortAgent.Subscribe(func(e agent.AgentEvent) {
-		if e.Type() == "message_update" {
-			updates++
-			if updates == 3 {
-				abortAgent.Abort()
-			}
-		}
-	})
-	promptPrinted(abortAgent, "讲个故事")
-	messages := abortAgent.Messages()
-	last := messages[len(messages)-1].(ai.AssistantMessage)
-	fmt.Printf("结束原因=%s 已收到文本=%q\n", last.StopReason, last.Text())
-	return 0
-}
-
-func newPrintedAgent(faux *ai.Faux, toolset []agent.Tool) *agent.Agent {
-	a := agent.NewAgent(agent.AgentOptions{SystemPrompt: "你是助手", Tools: toolset, Messages: nil, Stream: faux.Stream})
-	printer := &eventPrinter{}
-	a.Subscribe(printer.print)
-	return a
-}
-
-// promptPrinted runs one prompt, then prints the roles of the whole transcript.
-func promptPrinted(a *agent.Agent, prompt string) {
-	if err := a.Prompt(context.Background(), ai.UserMessage{Text: prompt}); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, "== 改一个文件，再运行它 ==")
+	printer := &eventPrinter{out: out}
+	s.Subscribe(printer.print)
+	if err := s.Prompt(context.Background(), "把 hello.sh 里的 hello 改成你好，再运行它"); err != nil {
+		return err
 	}
 	var roles []string
-	for _, m := range a.Messages() {
+	for _, m := range s.Messages() {
 		roles = append(roles, string(m.Role()))
 	}
-	fmt.Printf("对话：%s\n", strings.Join(roles, " "))
+	fmt.Fprintf(out, "对话：%s\n", strings.Join(roles, " "))
+	script, err := os.ReadFile(filepath.Join(dir, "hello.sh"))
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "hello.sh 现在是：%s", script)
+
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, "== 一次性输出 ==")
+	printFaux := ai.NewFaux(
+		ai.FauxMessage(ai.ToolCall{ID: "call_1", Name: "bash", Arguments: []byte(`{"command":"sh hello.sh"}`)}),
+		ai.FauxMessage(ai.TextContent{Text: "hello.sh 打印一行：你好"}),
+	)
+	printSession, err := newSession(dir, printFaux)
+	if err != nil {
+		return err
+	}
+	return modes.RunPrint(context.Background(), printSession, "hello.sh 会打印什么？", out)
+}
+
+func newSession(dir string, faux *ai.Faux) (*harness.AgentSession, error) {
+	return harness.CreateAgentSession(harness.SessionOptions{
+		Cwd:            dir,
+		Stream:         faux.Stream,
+		Tools:          tools.Coding(dir),
+		ContextCeiling: dir,
+	})
+}
+
+// pathMasker replaces a path in everything written through it. Every write
+// here is one whole line, so the path never spans two writes.
+type pathMasker struct {
+	w          io.Writer
+	path, mask string
+}
+
+func (m *pathMasker) Write(p []byte) (int, error) {
+	if _, err := io.WriteString(m.w, strings.ReplaceAll(string(p), m.path, m.mask)); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 // eventPrinter prints one line per event. Updates arrive in long runs, so it
 // folds each run into a single line.
 type eventPrinter struct {
+	out     io.Writer
 	inTurn  bool
 	updates int
 }
@@ -144,7 +150,7 @@ func (p *eventPrinter) line(text string) {
 	if p.inTurn {
 		text = "  " + text
 	}
-	fmt.Println(text)
+	fmt.Fprintln(p.out, text)
 }
 
 func describe(e agent.AgentEvent) string {
@@ -162,55 +168,4 @@ func describe(e agent.AgentEvent) string {
 		return fmt.Sprintf("%s 新增消息 %d 条", name, len(e.Messages))
 	}
 	return e.Type()
-}
-
-func runReal(prompt string) int {
-	cfg, err := ai.OpenAIConfigFromEnv(os.Getenv)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	a := agent.NewAgent(agent.AgentOptions{
-		SystemPrompt: "",
-		Tools:        []agent.Tool{tools.NewRead(".")},
-		Messages:     nil,
-		Stream:       ai.NewOpenAI(cfg),
-	})
-	a.Subscribe(func(e agent.AgentEvent) {
-		switch e := e.(type) {
-		case agent.MessageUpdate:
-			if delta, ok := e.AssistantEvent.(ai.EventTextDelta); ok {
-				fmt.Print(delta.Delta)
-			}
-		case agent.MessageEnd:
-			if m, ok := e.Message.(ai.AssistantMessage); ok && m.Text() != "" {
-				fmt.Println()
-			}
-		case agent.ToolExecutionStart:
-			fmt.Printf("调用    id=%s name=%s arguments=%s\n", e.ToolCallID, e.ToolName, e.Args)
-		}
-	})
-
-	interrupts := make(chan os.Signal, 1)
-	signal.Notify(interrupts, os.Interrupt)
-	defer signal.Stop(interrupts)
-	go func() {
-		<-interrupts
-		a.Abort()
-		// Restore the default handler so a second Ctrl+C ends the process even if the abort hangs.
-		signal.Stop(interrupts)
-	}()
-
-	if err := a.Prompt(context.Background(), ai.UserMessage{Text: prompt}); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	messages := a.Messages()
-	last := messages[len(messages)-1].(ai.AssistantMessage)
-	fmt.Printf("结束原因=%s\n", last.StopReason)
-	if last.StopReason == ai.StopReasonError {
-		fmt.Fprintln(os.Stderr, last.ErrorMessage)
-		return 1
-	}
-	return 0
 }
