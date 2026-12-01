@@ -801,14 +801,15 @@ func (s *AgentSession) SessionManager() *SessionManager
 ```
 
   - `id` 是从 1 起的十进制数，新记录的 `id` 是已有最大值加一。
-  - 追加：文件不存在时先建父目录，一次写出会话头和这条记录；存在时只追加一行。文件结尾不是换行（上次写了半行）时先补一个换行。写失败时内存里的树退回追加之前的样子。
+  - 追加：文件不存在时先建父目录，一次写出会话头和这条记录；存在时只追加一行。文件结尾不是换行（上次写了半行）时先补一个换行。写失败时内存里的树退回追加之前的样子；只要这一行有任何字节可能已经进了文件，它的 `id` 就不再发给别的记录。
   - 加载：第一行不是合法的会话头，或 `version` 大于 `SessionVersion`，返回错误。之后解析不了的行跳过。`type` 不是 `message` 的记录，或 `parentId` 指向不存在的 `id`，返回错误，写明行号。加载后叶子是文件里的最后一条记录。
-- `Branch(id)`：`id` 不存在时返回错误。从根到 `id` 的路径上有工具调用还没有对应的工具结果时返回错误，文字写明是哪条记录、可以改从哪条记录分支。
-- `RenderTree`：一条记录一行，格式 `<id> <role>: <摘要>`。摘要是文字的前 30 个字符（换行换成空格，超出加 `…`）；带工具调用的助手消息在摘要后加 `[read]` 这样的名字。子记录比父记录多缩进两个空格，同一个父记录的孩子按 `id` 顺序排。叶子那一行结尾加 ` ←`。
+- `Branch(id)`：`id` 不存在时返回错误。从根到 `id` 的路径上有工具调用还没有对应的工具结果时返回错误，文字写明是哪条记录、可以改从哪条记录分支。以出错或中断结束的助手消息里的工具调用不算：循环不执行它们，发给模型时这条消息也会被去掉。
+- `RenderTree`：一条记录一行，格式 `<id> <role>: <摘要>`。摘要是文字的前 30 个字符（换行换成空格，超出加 `…`）；带工具调用的助手消息在摘要后加 `[read]` 这样的名字。只有一个孩子的记录，孩子和它用同样的前缀，所以一段没有分叉的对话不会越排越靠右。有几个孩子的记录，孩子按 `id` 顺序排，每个孩子的第一行在前缀后加 `├─ `（最后一个加 `└─ `），这个孩子下面的各行在前缀后加 `│  `（最后一个加三个空格）。叶子那一行结尾加 ` ←`。
 - `AgentSession`：
-  - 创建时 `Agent` 的初始对话是 `Session.BuildContext()`。
+  - 创建时先修补：从根到叶子的路径上每个还没有结果的工具调用（进程在工具执行中被杀掉时会留下），按调用顺序各补一条工具结果存进会话，`IsError` 为真，文字是 `No result: the session ended before this tool finished.`。补不进去时 `CreateAgentSession` 返回错误。
+  - `Agent` 的初始对话是修补之后的 `Session.BuildContext()`。
   - 在 `message_end` 时调用 `AppendMessage`。存盘的监听器最先订阅，所以别的订阅者看到 `message_end` 时这一行已经在文件里。
-  - 存盘失败：记下第一个错误，中断这次运行，`Prompt` 返回这个错误，文字以 `save session: ` 开头。
+  - 存盘失败：记下第一个错误，中断这次运行，`Prompt` 返回这个错误，文字以 `save session: ` 开头。运行结束后把 `Agent` 的对话重置成 `Session.BuildContext()`，内存和文件重新一致。
 - 交互模式加两条空闲时可用的命令：`/tree` 打印 `RenderTree`；`/branch <id>` 调用 `Branch`，成功时打印 `(已回到 <id>)` 和新的树，失败时打印 `[出错] ` 加原因。运行中输入这两条命令时打印 `(运行中不能用这条命令)`，不当作插话。
 - `cmd/afz`：默认把会话存到 `NewSessionPath(SessionDir(家目录, 当前目录), 现在)`。`-c` 继续 `MostRecentSession` 找到的那个，没有就新建。`--session <路径>` 用指定的文件。`--no-session` 用 `InMemorySession()`。三个开关同时给出多于一个时退出码 2。`deps` 加 `UserHomeDir func() (string, error)` 和 `Now func() time.Time`。
 
@@ -850,10 +851,11 @@ func TestInMemorySession(t *testing.T)
 func TestRenderTree(t *testing.T)
 // TestSessionBranchForksTheTree 的那棵树，结果逐字等于：
 // 1 user: 第一问
-//   2 assistant: 第一答
-//     3 user: 第二问
-//       4 assistant: 第二答
-//     5 user: 换一个问法 ←
+// 2 assistant: 第一答
+// ├─ 3 user: 第二问
+// │  4 assistant: 第二答
+// └─ 5 user: 换一个问法 ←
+// 分叉里再分叉时前缀叠起来；50 条不分叉的记录每一行都从第 0 列开始。
 // 一条带工具调用的助手消息显示成 `2 assistant: [read]`；40 个字符的文字截成 30 个加 "…"。
 
 // harness/session_files_test.go
