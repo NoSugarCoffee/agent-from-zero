@@ -37,17 +37,18 @@ Compact：458 → 295 tokens。会话文件新增的一行：
   3 assistant: 两件事都和登录有关：周一改页面，周二给接口限流。
 
 == 窗口快满时自动压缩 ==
+（窗口 180 tokens，给回答留 20：估算超过 160 时，下一句发出之前先压缩）
 > 周一做什么？
 [回答] 周一：登录页改成新设计。…（上下文估算 156 tokens）
 > 周二呢？
-[回答] 周二：登录接口加限流。…（上下文估算 248 tokens）
+[回答] 周二给登录接口加限流，细节在 b.txt 里。（上下文估算 163 tokens）
 > 先做哪个？
-[事件] {"type":"compaction_end","tokensBefore":248,"tokensAfter":210,"reason":"threshold"}
-[回答] 先改页面再加限流：限流的倒计时要显示在新页面上。（上下文估算 218 tokens）
+[事件] {"type":"compaction_end","tokensBefore":163,"tokensAfter":125,"reason":"threshold"}
+[回答] 先改页面再加限流：限流的倒计时要显示在新页面上。（上下文估算 133 tokens）
 1 user: 周一做什么？
 2 assistant: 周一：登录页改成新设计。 1. 表单换成单栏布局，输入框和按…
 3 user: 周二呢？
-4 assistant: 周二：登录接口加限流。 1. 同一个账号一分钟内最多试 5 …
+4 assistant: 周二给登录接口加限流，细节在 b.txt 里。
 5 compaction: ## Goal 排周一、周二的工作。 ## Progress…
 6 user: 先做哪个？
 7 assistant: 先改页面再加限流：限流的倒计时要显示在新页面上。 ←
@@ -81,19 +82,17 @@ token 是模型数文字的单位，一个 token 大约是一个英文单词的�
 
 ### 窗口快满时自动压缩
 
-第三段是一个小窗口：`ContextWindow` 220，`ReserveTokens` 20。估算超过 220 − 20 = 200，会话就在发出下一句话前先压缩。留出的 20 是给回答的地方。这个会话没给工具，系统提示词只有 70 个 token，两轮就能把它填满。
+第三段是一个小窗口，第一行把设置印出来了：`ContextWindow` 180，`ReserveTokens` 20。估算超过 180 − 20 = 160，会话就在发出下一句话前先压缩。留出的 20 是给回答的地方。这个会话没给工具，系统提示词只有 70 个 token。
 
-第一句后估算 156，第二句后 248，超过了 200。于是第三句「先做哪个？」发出去前，订阅者先收到一个事件 `compaction_end`：压缩前 248，压缩后 210，原因 `threshold`（到了阈值）。然后才是第三句的回答。
+第一句的回答是周一那十二项，估算 156，还差一点；第二句只回答了一句话，估算 163，超过了 160。于是第三句「先做哪个？」发出去前，订阅者先收到一个事件 `compaction_end`：压缩前 163，压缩后 125，原因 `threshold`（到了阈值）。然后才是第三句的回答。
 
-回答之后的估算是 218，这回是假模型报告的真实用量。对一下：压缩后 210，加上「先做哪个？」2 个 token，再加回答 6 个，正好 218。压缩后的估算和模型随后数出来的对上了。
+回答之后的估算是 133，这回是假模型报告的真实用量。对一下：压缩后 125，加上「先做哪个？」2 个 token，再加回答 6 个，正好 133。压缩后的估算和模型随后数出来的对上了。133 也低于 160，要是还有第四句，它发出去前不用再压缩。
 
-最后是会话树（第 8 章的 `RenderTree`）。记录 5 是压缩记录，挂在 4 和 6 之间，前面四条都还在树上。它的 `firstKeptEntryId` 是 3，所以第三句发出去时，模型看到的是摘要、记录 3 和 4、再加第三句。
+最后是会话树（第 8 章的 `RenderTree`）。记录 5 是压缩记录，挂在 4 和 6 之间，前面四条都还在树上。它的 `firstKeptEntryId` 是 3，所以第三句发出去时，模型看到的是摘要、记录 3 和 4、再加第三句。被摘要掉的是周一那条长回答，所以省得多。
 
-你可能注意到了：压缩后的 210 仍然大于 200。要是还有第四句，它发出去前还会再压缩一次。窗口小到这个程度，留下的一轮加上系统提示词就快占满了，旁白 3 再说。
+## 动手试九次
 
-## 动手试八次
-
-试验 1 到 6 改代码再运行，每做完一个就用 `git checkout` 把改过的文件改回原样，再做下一个。试验 7 和 8 不改代码。
+试验 1 到 6 和试验 8 改代码再运行，每做完一个就用 `git checkout` 把改过的文件改回原样，再做下一个。试验 7 和 9 不改代码。
 
 ### 试验 1：留多一点，留少一点
 
@@ -290,27 +289,15 @@ Write the summary in four sections: ## Goal, ## Progress, ## Key Decisions, ## N
 +	_ = offset
 ```
 
-`_ = offset` 只是让编译器不抱怨变量没用上。运行，第二段的那一行变成 `Compact：458 → 458 tokens。`，第三段的事件变成：
+`_ = offset` 只是让编译器不抱怨变量没用上。运行，第二段的最后变成：
 
 ```
-[事件] {"type":"compaction_end","tokensBefore":248,"tokensAfter":248,"reason":"threshold"}
+  10 assistant: 两件事都和登录有关：周一改页面，周二给接口限流。
+compaction would not shrink the conversation: the summary is longer than what it replaces
+exit status 1
 ```
 
-压缩了，数字却一点没变。不只是显示不对：自动压缩靠这个数判断满没满，压缩完它还说满，下一句话发出去前又要压缩。`TestAgentSessionDoesNotCompactAgainRightAfter` 测的就是这件事：
-
-```
-go test ./harness -run TestAgentSessionDoesNotCompactAgainRightAfter
-```
-
-```
---- FAIL: TestAgentSessionDoesNotCompactAgainRightAfter (0.00s)
-    agent_session_test.go:953: subscriber saw [{TokensBefore:240 TokensAfter:240 Reason:threshold} {TokensBefore:241 TokensAfter:125 Reason:threshold}], want exactly one compaction, before the third prompt
-FAIL
-FAIL	afz/harness	0.476s
-FAIL
-```
-
-第一次压缩后还说是 240，第四句前又压缩了一次。改回去。
+`Compact` 拒绝了，说压缩不会让对话变小。它在写记录前先估一下压缩后的大小，没有变小就什么都不记（第 8 步）。可这里估出来的「压缩后」是 458：记录 10 的用量被当成了现在的大小，摘要替换掉多少都看不出来。照这个数，哪次压缩都不会有用，窗口满了也腾不出地方。改回去。
 
 清零以后，压缩后的对话里一个用量都没有了，就全靠字符数估。可字符数只数得到消息，数不到系统提示词，用量里却一直包含着它。再做一个试验，删掉 `estimatePathContext` 里补上系统提示词的三行：
 
@@ -321,9 +308,9 @@ FAIL
 +	_ = counted
 ```
 
-第二段变成 `Compact：458 → 64 tokens。`，第三段变成 `"tokensBefore":248,"tokensAfter":140`。看上去省了一大半，可其中 231（第三段是 70）是系统提示词，下一次请求照样要发它。第三段的回答之后，假模型报告的是 218，而 140 + 2 + 6 = 148，差的 70 就是系统提示词。补上它，210 + 2 + 6 = 218，正好对上。改回去。
+第二段变成 `Compact：458 → 64 tokens。`，第三段变成 `"tokensBefore":163,"tokensAfter":55`。看上去省了一大半，可其中 231（第三段是 70）是系统提示词，下一次请求照样要发它。第三段的回答之后，假模型报告的是 133，而 55 + 2 + 6 = 63，差的 70 就是系统提示词。补上它，125 + 2 + 6 = 133，正好对上。改回去。
 
-所以会话自己估算时有两处修正：压缩记录前面留下来的用量不算，没有可用的用量时把系统提示词也估进去。`TokensBefore`、`TokensAfter` 和自动压缩的判断都用这一个估算，前后才对得上。
+所以会话自己估算时有两处修正：压缩记录前面留下来的用量不算，没有可用的用量时把系统提示词也估进去。`TokensBefore`、`TokensAfter`、自动压缩的判断和「会不会变小」的检查都用这一个估算，前后才对得上。
 
 ### 试验 6：摘要失败了
 
@@ -344,11 +331,11 @@ FAIL
 ```
 > 先做哪个？
 [事件] {"type":"compaction_failed","error":"summarize: 503 Service Unavailable"}
-[回答] 先改页面再加限流：限流的倒计时要显示在新页面上。（上下文估算 256 tokens）
+[回答] 先改页面再加限流：限流的倒计时要显示在新页面上。（上下文估算 171 tokens）
 1 user: 周一做什么？
 2 assistant: 周一：登录页改成新设计。 1. 表单换成单栏布局，输入框和按…
 3 user: 周二呢？
-4 assistant: 周二：登录接口加限流。 1. 同一个账号一分钟内最多试 5 …
+4 assistant: 周二给登录接口加限流，细节在 b.txt 里。
 5 user: 先做哪个？
 6 assistant: 先改页面再加限流：限流的倒计时要显示在新页面上。 ←
 ```
@@ -360,22 +347,24 @@ FAIL
 这个试验不用改代码。运行 `go run ./demo -i`，然后：
 
 1. 输入 `你好`，等它说完。
-2. 再说三句，比如 `压缩是怎么回事？`、`还有呢？`、`再说一句`，每句等它说完。
+2. 再说四句，比如 `压缩是怎么回事？`、`还有呢？`、`再说一句`、`再来一句`，每句等它说完。
 3. 输入 `/tree`，再输入 `/quit`。
 
 下面是我们这边的屏幕：
 
 ```
-== 交互模式（假模型，上下文窗口 320 tokens，会话只在内存里；聊几句会自动压缩，也可以试 /compact 和 /tree）==
+== 交互模式（假模型，上下文窗口 380 tokens，会话只在内存里；聊几句会自动压缩，也可以试 /compact 和 /tree）==
 > 你好
-你好！我是离线的演示模型，回答都是写好的，你说什么都一样。这个会话的上下文窗口只有 320 个 token，光系统提示词就占了一大半，所以再聊两三句就会满。满了以后，下一句话发出去之前会先自动压缩一次，屏幕上会多一行提示，写着压缩前后各有多少 token。
+你好！我是离线的演示模型，回答都是写好的，你说什么都一样。这个会话的上下文窗口只有 380 个 token，光系统提示词就占了一大半，所以再聊三四句就会满。满了以后，下一句话发出去之前会先自动压缩一次，屏幕上会多一行提示，写着压缩前后各有多少 token。压缩之后又能再聊几句，然后再压缩一次。
 > 压缩是怎么回事？
-压缩的时候，较早的对话会交给模型写成一份摘要，只有最近的一轮原样留下。摘要以一条用户消息的样子放在对话最前面，模型照样能接着聊。原来的消息并没有删掉：会话文件里多了一条压缩记录，输入 /tree 就能看到它挂在树上的位置。
+压缩的时候，较早的对话会交给模型写成一份摘要，只有最近的一轮原样留下。摘要以一条用户消息的样子放在对话最前面，模型照样能接着聊。原来的消息并没有删掉：会话文件里多了一条压缩记录，输入 /tree 就能看到它挂在树上的位置，前面的消息都还在它上面。
 > 还有呢？
-也可以随时输入 /compact 手动压缩，后面可以跟一句说明，比如 /compact 重点记下文件名，这句话会原样写进摘要请求。对话太短时它会告诉你没有可压缩的。压缩要等模型写完摘要，这时按 Ctrl+C 会停下压缩，对话保持原样。
+也可以随时输入 /compact 手动压缩，后面可以跟一句说明，比如 /compact 重点记下文件名，这句话会原样写进摘要请求。对话太短时它会告诉你没有可压缩的；摘要要是比它替换的内容还长，它也不压缩。压缩要等模型写完摘要，这时按 Ctrl+C 会停下压缩，对话保持原样。
 > 再说一句
-(上下文快满了，已自动压缩：325 → 307 tokens)
-你好！我是离线的演示模型，回答都是写好的，你说什么都一样。这个会话的上下文窗口只有 320 个 token，光系统提示词就占了一大半，所以再聊两三句就会满。满了以后，下一句话发出去之前会先自动压缩一次，屏幕上会多一行提示，写着压缩前后各有多少 token。
+你好！我是离线的演示模型，回答都是写好的，你说什么都一样。这个会话的上下文窗口只有 380 个 token，光系统提示词就占了一大半，所以再聊三四句就会满。满了以后，下一句话发出去之前会先自动压缩一次，屏幕上会多一行提示，写着压缩前后各有多少 token。压缩之后又能再聊几句，然后再压缩一次。
+> 再来一句
+(上下文快满了，已自动压缩：376 → 312 tokens)
+压缩的时候，较早的对话会交给模型写成一份摘要，只有最近的一轮原样留下。摘要以一条用户消息的样子放在对话最前面，模型照样能接着聊。原来的消息并没有删掉：会话文件里多了一条压缩记录，输入 /tree 就能看到它挂在树上的位置，前面的消息都还在它上面。
 > /tree
 1 user: 你好
 2 assistant: 你好！我是离线的演示模型，回答都是写好的，你说什么都一样。这…
@@ -383,42 +372,72 @@ FAIL
 4 assistant: 压缩的时候，较早的对话会交给模型写成一份摘要，只有最近的一轮…
 5 user: 还有呢？
 6 assistant: 也可以随时输入 /compact 手动压缩，后面可以跟一句说…
-7 compaction: ## Goal 试用压缩。 ## Progress 模型讲了…
-8 user: 再说一句
-9 assistant: 你好！我是离线的演示模型，回答都是写好的，你说什么都一样。这… ←
+7 user: 再说一句
+8 assistant: 你好！我是离线的演示模型，回答都是写好的，你说什么都一样。这…
+9 compaction: ## Goal 试压缩 ## Progress 聊了几句 #…
+10 user: 再来一句
+11 assistant: 压缩的时候，较早的对话会交给模型写成一份摘要，只有最近的一轮… ←
 ```
 
-第三句说完，估算是 325，超过了 320 − 20 = 300。第四句发出去前，屏幕上先出现一行 `(上下文快满了，已自动压缩：325 → 307 tokens)`，然后才是回答。假模型的台词只有三段，第四句又从头说起。`/tree` 里，压缩记录 7 挂在第三轮后面。
+这个会话的窗口是 380，阈值是 380 − 20 = 360，系统提示词占了 231。第四句说完，估算是 376，超过了 360。第五句发出去前，屏幕上先出现一行 `(上下文快满了，已自动压缩：376 → 312 tokens)`，然后才是回答。假模型的台词只有三段，第四句又从头说起。`/tree` 里，压缩记录 9 挂在第四轮后面。312 离 360 还有一段，所以又能聊一两句。我们另跑了一次，用 `二`、`三` 这样的短句一直说到第九句：第五、七、九句发出去前各压缩一次，`375 → 312`、`380 → 310`、`380 → 306`。
 
-再跑一次，试试手动压缩。说完两句以后，输入 `/compact`，趁它在写摘要按 Ctrl+C，假模型写摘要只要一秒多，手要快；然后 `/tree`；再输入 `/compact 重点记下文件名`，等它说完，`/quit`：
+再跑一次，试试手动压缩。说完两句以后，输入 `/compact`，趁它在写摘要按 Ctrl+C，假模型写摘要只要一秒多，手要快；然后输入 `/compact 重点记下文件名`；再说一句 `还有呢？`，再输入一次 `/compact 重点记下文件名`；最后 `/tree` 和 `/quit`：
 
 ```
 > /compact
 ^C[出错] summarize: aborted before the summary was complete
+> /compact 重点记下文件名
+[出错] compaction would not shrink the conversation: the summary is longer than what it replaces
+> 还有呢？
+也可以随时输入 /compact 手动压缩，后面可以跟一句说明，比如 /compact 重点记下文件名，这句话会原样写进摘要请求。对话太短时它会告诉你没有可压缩的；摘要要是比它替换的内容还长，它也不压缩。压缩要等模型写完摘要，这时按 Ctrl+C 会停下压缩，对话保持原样。
+> /compact 重点记下文件名
+(已压缩：338 → 310 tokens)
 > /tree
 1 user: 你好
 2 assistant: 你好！我是离线的演示模型，回答都是写好的，你说什么都一样。这…
 3 user: 压缩是怎么回事？
-4 assistant: 压缩的时候，较早的对话会交给模型写成一份摘要，只有最近的一轮… ←
-> /compact 重点记下文件名
-(已压缩：294 → 306 tokens)
+4 assistant: 压缩的时候，较早的对话会交给模型写成一份摘要，只有最近的一轮…
+5 user: 还有呢？
+6 assistant: 也可以随时输入 /compact 手动压缩，后面可以跟一句说…
+7 compaction: ## Goal 试压缩 ## Progress 聊了几句 #… ←
 > /quit
 ```
 
-前面两句和上一次一样，这里没贴。`/compact` 被 Ctrl+C 停住，`[出错]` 说摘要没写完就中断了；`/tree` 里没有压缩记录，对话原样。第二次 `/compact` 带着说明，压缩成功了，可 `294 → 306`，压缩后反而大了。
+前面两句和上一次一样，这里没贴。第一次 `/compact` 被 Ctrl+C 停住，`[出错]` 说摘要没写完就中断了，什么都没记。
 
-这不是算错了。压缩只省下摘要替换掉的那部分：这里被替换的是第一轮，「你好」1 个 token 加上回答 32 个；换上的摘要消息有 45 个 token，光是那句英文开头和 `<summary>` 标签就占了二十多个。被替换的部分太短，摘要反而更长。真用起来，`KeepRecentTokens` 是两万，被替换的是两万个 token 以外的全部对话，摘要只有几百个。
+第二次 `/compact` 摘要写完了，却被拒绝：压缩不会让对话变小。两句之后只能摘要第一轮：「你好」1 个 token，加上回答 37 个，一共 38；换上的摘要消息有 43 个，光是那句英文开头和 `<summary>` 标签就占了 27。记下来，对话反而大了 5 个 token。所以 `Compact` 不记，对话原样。
 
-最后试一下在自动压缩时按 Ctrl+C。重新运行，说三句话，第四句 `再说一句` 回车后马上按 Ctrl+C：
+说完第三句再 `/compact`，能摘要的是前两轮，比摘要长得多，`338 → 310`，记下了。`/tree` 里压缩记录 7 是新的叶子。
+
+最后试一下在自动压缩时按 Ctrl+C。重新运行，照第一次那样说四句，第五句 `再来一句` 回车后马上按 Ctrl+C：
 
 ```
-> 再说一句
+> 再来一句
 ^C[出错] harness: stopped during automatic compaction; the message was not sent: context canceled
 ```
 
 和试验 6 的失败不同，这次这句话没有发出去，`/tree` 里也没有它。你按 Ctrl+C 是要它停下，不是只停压缩。
 
-### 试验 8：设置窗口大小
+### 试验 8：不变小也记下来
+
+不会变小的压缩为什么不记？把这条检查去掉看看。`harness/agent_session.go` 的 `compact` 里删掉三行：
+
+```diff
+-	if tokensAfter >= plan.tokensBefore {
+-		return CompactionResult{}, ErrCompactionNotSmaller
+-	}
+```
+
+运行 `go run ./demo -i`，说两句，再输入 `/compact`：
+
+```
+> /compact
+(已压缩：302 → 307 tokens)
+```
+
+记下了，对话从 302 变成 307，大了 5 个，就是上面算的那 5 个。这条记录不光没用，还有害：对话更大了，离阈值更近；要是已经过了阈值，下一句发出去前又会压缩，每次都花一次摘要请求，每次都可能更大。所以 `Compact` 在写记录前先估一下，不会变小就返回 `ErrCompactionNotSmaller`，什么都不记。改回去。
+
+### 试验 9：设置窗口大小
 
 `afz` 用的窗口默认是 128000 个 token，用环境变量 `AFZ_CONTEXT_WINDOW` 改。它要连真模型，可设置在连接前就会检查，所以 `AFZ_BASE_URL` 等三项随便填一个连不上的地址，也看得到报错：
 
@@ -434,11 +453,13 @@ exit status 1
 换成 `AFZ_CONTEXT_WINDOW=8000`：
 
 ```
-error: AFZ_CONTEXT_WINDOW must be larger than 16384 (the tokens kept free for the answer), got "8000"
+error: AFZ_CONTEXT_WINDOW must be larger than 36384 (16384 kept free for the answer plus 20000 kept verbatim), got "8000"
 exit status 1
 ```
 
-`ReserveTokens` 默认是 16384，窗口不比它大，阈值就不大于 0，每句话都要压缩。设对了以后真的去连模型，我们没有在真实接口上跑过；`cmd/afz/main_test.go` 用假模型检查了这两种报错和默认值。
+窗口要大于 36384，也就是留给回答的 16384 加上原样保留的 20000。为什么是这两个数的和？压缩之后，对话里至少还有原样保留的那 20000 个 token，而阈值是窗口减去 16384。窗口不比两者之和大，阈值就不比 20000 大，刚压缩完的对话自己就过了阈值，下一句发出去前又要压缩，每次能摘要的只有最新的那一点。`CreateAgentSession` 对传进来的 `CompactionSettings` 做同样的检查，第 9 步再看。demo 的小窗口也满足它：380 大于 20 + 1。
+
+设对了以后真的去连模型，我们没有在真实接口上跑过；`cmd/afz/main_test.go` 用假模型检查了这两种报错和默认值。
 
 ## 现在把它写出来
 
@@ -673,6 +694,18 @@ func (CompactionEndEvent) Type() string { return "compaction_end" }
 
 运行中调用，开头就返回 `agent.ErrBusy`。`planCompaction` 在锁里看一眼会话树，拿到这几样：要摘要的消息、上次的摘要、`firstKeptID`、压缩前的估算，还有当时的叶子。要摘要的是从上次的 `FirstKeptEntryID` 到这次切分点的消息，不只是上次压缩记录之后的：上次原样留下的那几条，这次也该写进摘要，不然它们既不在摘要里，也不在对话里。然后请模型写摘要。失败就直接返回，什么都没写，试验 7 里中断的 `/compact` 就是这样。
 
+摘要拿到了，先别急着记，估一下记下以后对话有多大：
+
+```go
+	// Recording it would only make the context larger, and the next check would compact again.
+	tokensAfter := plan.tokensAfter(summary, s.promptTokens)
+	if tokensAfter >= plan.tokensBefore {
+		return CompactionResult{}, ErrCompactionNotSmaller
+	}
+```
+
+`plan.tokensAfter` 拼出「摘要加上保留段」的样子，交给下面要讲的 `estimatePathContext` 估。不比压缩前小，就返回 `ErrCompactionNotSmaller`，什么都不记，试验 7 里两句之后的 `/compact` 停在这里，试验 8 去掉过它。注释说了理由：记下来只会让对话更大，下一次检查又要压缩。
+
 写摘要要等好一会儿。等回来，世界可能变了：
 
 ```go
@@ -687,9 +720,9 @@ func (CompactionEndEvent) Type() string { return "compaction_end" }
 	}
 ```
 
-这一段在 `saveMu` 里，就是第 9 章保证文件写入顺序的那把锁。等摘要的时候有运行开始了，或者叶子挪了（别的调用往会话里存了消息），摘要描述的就不是现在这条路了，不写。都没变，就 `AppendCompaction`，再用 `SetMessages` 把 `Agent` 的对话换成新的 `BuildContext()`，最后 `emit` 一个 `compaction_end`。
+这一段在 `saveMu` 里，就是第 9 章保证文件写入顺序的那把锁。等摘要的时候有运行开始了，或者叶子挪了（别的调用往会话里存了消息），摘要描述的就不是现在这条路了，不写。都没变，就 `AppendCompaction`，再用 `SetMessages` 把 `Agent` 的对话换成新的 `BuildContext()`，最后 `emit` 一个 `compaction_end`，带着前面估好的 `TokensBefore` 和 `TokensAfter`。
 
-`TokensBefore` 和 `TokensAfter` 都来自 `estimatePathContext`，试验 5 拆过它：
+这两个数都来自 `estimatePathContext`，试验 5 拆过它：
 
 ```go
 	messages := c.messages()
@@ -724,15 +757,15 @@ func (CompactionEndEvent) Type() string { return "compaction_end" }
 	_, err := s.compact(ctx, "", CompactionThreshold)
 ```
 
-`ContextWindow` 为 0 就不自动压缩，demo 前两段就是这样。估算用的是第 8 步那一个，压缩刚做完就不会再说满。超过阈值，调用 `compact`，原因是 `threshold`。后面处理结果：
+`ContextWindow` 为 0 就不自动压缩，demo 前两段就是这样。估算用的是第 8 步那一个，过期的用量不会让刚压缩完的对话看起来还是满的。超过阈值，调用 `compact`，原因是 `threshold`。后面处理结果：
 
 ```go
 	switch {
 	case err == nil:
 	case ctx.Err() != nil:
 		return fmt.Errorf("harness: stopped during automatic compaction; the message was not sent: %w", ctx.Err())
-	// Nothing to compact is no failure: the window is just small for one turn.
-	case !errors.Is(err, ErrNothingToCompact):
+	// Neither is no failure: the window is small for what there is, and the run may still fit.
+	case !errors.Is(err, ErrNothingToCompact) && !errors.Is(err, ErrCompactionNotSmaller):
 		// An event, not a UI notice: print and JSON mode bind no UI, and binding one
 		// would tell the extensions that a person is there to ask.
 		s.emit(CompactionFailedEvent{Error: err.Error()})
@@ -740,7 +773,16 @@ func (CompactionEndEvent) Type() string { return "compaction_end" }
 	return nil
 ```
 
-你按了 Ctrl+C，`ctx` 被取消，返回错误，`Prompt` 就不发这句话，试验 7 的最后一次。别的失败只发一个 `compaction_failed`，返回 nil，运行照常，试验 6。没有可压缩的不算失败：最近的一轮就超过了阈值，压缩也帮不上。注释说了为什么失败走事件，而不是第 9 章的 `UI.Notify`：print 和 JSON 模式不绑定界面，为了通知而绑一个，第 10 章的 `permissiongate` 会以为有人可问。
+你按了 Ctrl+C，`ctx` 被取消，返回错误，`Prompt` 就不发这句话，试验 7 的最后一次。别的失败只发一个 `compaction_failed`，返回 nil，运行照常，试验 6。没有可压缩的、压缩了也不会变小的，都不算失败，连事件也不发：注释说，窗口对现有的对话来说小了，这次运行也许照样装得下。注释说了为什么失败走事件，而不是第 9 章的 `UI.Notify`：print 和 JSON 模式不绑定界面，为了通知而绑一个，第 10 章的 `permissiongate` 会以为有人可问。
+
+压缩了也压不到阈值以下的情况，`CreateAgentSession` 在创建会话时就挡掉了：
+
+```go
+	// The part kept verbatim alone would be over the threshold, so every prompt would compact.
+	if c := opts.Compaction; c.ContextWindow > 0 && c.ContextWindow <= c.ReserveTokens+c.KeepRecentTokens {
+```
+
+条件成立就返回错误，说窗口必须大于 `ReserveTokens` 加 `KeepRecentTokens`。道理就是试验 9 说的：保留的部分本身就过了阈值，每句话都要压缩。`afz` 的 `AFZ_CONTEXT_WINDOW` 是同一条规则，只是报错先在读环境变量时给出，说得更贴近那个变量。
 
 只在一次运行开始前检查。一次运行里模型可能连着调用十几次工具，每次工具结果都会让对话变长，这一章不在两轮之间检查，pi 会，对照 pi 里说。
 
@@ -754,7 +796,7 @@ func (CompactionEndEvent) Type() string { return "compaction_end" }
 				start(compact(s, strings.TrimSpace(strings.TrimPrefix(command, compactCommand))))
 ```
 
-它像一次运行那样启动：期间敲的行当插话，Ctrl+C 取消它的 `ctx`。结束时，成功印 `(已压缩：A → B tokens)`，`ErrNothingToCompact` 印 `(对话还很短，没有可压缩的)`，别的错误印 `[出错]`。运行中输入 `/compact`，印第 8 章的 `(运行中不能用这条命令)`。显示事件的 `switch` 多两支：
+它像一次运行那样启动：期间敲的行当插话，Ctrl+C 取消它的 `ctx`。结束时，成功印 `(已压缩：A → B tokens)`，`ErrNothingToCompact` 印 `(对话还很短，没有可压缩的)`，别的错误印 `[出错]`，`ErrCompactionNotSmaller` 也在其中，就是试验 7 里那行。运行中输入 `/compact`，印第 8 章的 `(运行中不能用这条命令)`。显示事件的 `switch` 多两支：
 
 ```go
 	case harness.CompactionEndEvent:
@@ -776,7 +818,7 @@ print 模式（`modes/print.go`）的 `RunPrint` 多一个参数 `errOut`，`afz
 var DefaultCompactionSettings = CompactionSettings{ContextWindow: 128000, ReserveTokens: 16384, KeepRecentTokens: 20000}
 ```
 
-三个数是 pi 的默认值，窗口那一项可以用 `AFZ_CONTEXT_WINDOW` 改，试验 8 看过它的两种报错。
+三个数是 pi 的默认值，窗口那一项可以用 `AFZ_CONTEXT_WINDOW` 改，试验 9 看过它的两种报错。
 
 全部改回去以后，跑一遍全部测试：
 
@@ -785,19 +827,19 @@ go test -race ./...
 ```
 
 ```
-ok  	afz/agent	1.814s
-ok  	afz/ai	2.103s
-ok  	afz/cmd/afz	4.038s
+ok  	afz/agent	3.405s
+ok  	afz/ai	2.124s
+ok  	afz/cmd/afz	2.368s
 ?   	afz/demo	[no test files]
-ok  	afz/env	5.965s
-ok  	afz/extensions/hello	3.473s
-ok  	afz/extensions/permissiongate	2.695s
-ok  	afz/extensions/protectedpaths	3.029s
-ok  	afz/harness	4.564s
-ok  	afz/modes	5.347s
-ok  	afz/replay	4.738s
-ok  	afz/schema	4.144s
-ok  	afz/tools	6.871s
+ok  	afz/env	9.116s
+ok  	afz/extensions/hello	2.294s
+ok  	afz/extensions/permissiongate	2.875s
+ok  	afz/extensions/protectedpaths	2.958s
+ok  	afz/harness	3.568s
+ok  	afz/modes	4.180s
+ok  	afz/replay	3.499s
+ok  	afz/schema	3.041s
+ok  	afz/tools	6.312s
 ```
 
 这是没有 `debian:bookworm-slim` 镜像时的结果，`env` 里的 Docker 测试跳过了。耗时每次不一样。
@@ -818,11 +860,11 @@ ok  	afz/tools	6.871s
 
 切在一轮中间的助手消息上，调用和结果不会被拆开（试验 2 里 `keep 0` 那行就切在助手消息上），可这一轮的开头，用户的那句话，就进了摘要，留下的部分从半截开始，模型不知道这些工具调用是为了什么。pi 处理了这种情况，代价是另写一份摘要，对照 pi 里说。
 
-### 旁白 3：demo 的窗口为什么每句都压缩
+### 旁白 3：demo 的窗口有多小
 
-试验 7 里，第一次自动压缩后估算还有 307，仍然超过 300。再说一句，又会压缩；再说一句，又压缩。我们跑了五句，第五句前是 `340 → 309`。窗口只有 320，系统提示词就占了 231，留下的那一轮加上摘要，自己就过了阈值。
+demo 为了让你聊几句就看见压缩，窗口设得极小：第三段 180，交互模式 380，系统提示词就占了 70 和 231。交互模式里压缩一次只撑两句，试验 7 里第五、七、九句前各压缩一次。真实的窗口是 128000，阈值 111616，压缩后留下两万个 token 的原文，加上几百个 token 的摘要和系统提示词，离阈值还远，压缩一次能撑很久。
 
-这是 demo 故意把窗口设得极小，好让你聊几句就看见压缩。真实的窗口是 128000，留下的两万个 token 加上摘要和系统提示词，离阈值 111616 还远，压缩一次能撑很久。
+这两个窗口也满足第 9 步的规则：`KeepRecentTokens` 是 1，`ReserveTokens` 是 20，窗口只要大于 21。规则只保证保留段本身不过阈值；摘要会不会比它替换的还长，规则管不了，那是 `ErrCompactionNotSmaller` 的事。
 
 ## 对照 pi
 
@@ -850,6 +892,8 @@ ok  	afz/tools	6.871s
 
 **压缩记录多几个字段。** pi 的 [`CompactionEntry`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L91) 有 `summary`、`firstKeptEntryId`、`tokensBefore`，还有扩展自用的 `details`（文件列表就存在这里）、写摘要花掉的 `usage`、扩展提供摘要时的 `fromHook`，以及压缩时的系统提示词 `systemMessage`。[`appendCompaction`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1283) 和我们一样挂在叶子下面。重建对话的 [`buildContextEntries`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L476) 也是取路径上最后一条压缩记录，[接上从 `firstKeptEntryId` 起的记录](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L503)，再接上压缩之后的。不同的是 pi 不在加载时检查 `firstKeptEntryId`：路上找不到它时，压缩前的记录一条都不接。原始记录 pi 也都留着，文档说[省略的原始记录仍然存着](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/compaction.md#L83)。
 
+**pi 没有我们那两条检查。** pi 读压缩设置时只要求 `reserveTokens`、`keepRecentTokens` [是非负整数](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/settings-manager.ts#L868)，不拿它们和窗口比，所以不挡「窗口不大于两者之和」的设置。压缩时 pi [先写下压缩记录](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3021)，[然后才估压缩后的大小](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3024)，交给事件报告，不和压缩前比，摘要比原文长也照样记下。防止接连压缩，pi 靠的是另外两处：自动检查时[跳过比最近一次压缩还早的回答](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3137)，不让过期的用量再触发一次；路径上最后一条已经是压缩记录时，[`prepareCompaction` 不再准备新的压缩](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/compaction/compaction.ts#L865)。
+
 **pi 检查自动压缩的时机有三处，我们只有一处。** 一是一次运行里、工具执行完、下一次请求模型前，[`_compactBeforeNextAssistantResponse`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L841)，文档说[多轮运行中，工具结果加进来以后、下一次回答开始前检查](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/compaction.md#L37)；二是新的用户消息发出前，[`_prepareRun` 里检查](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2016)，对应我们的 `compactIfFull`；三是一次运行结束以后，[`_handlePostAgentRun` 里检查](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2093)。第一处正是第 9 步说的情形：一次运行里连着读十几个文件，等不到下一句话，窗口在运行中途就满了。这一章只做了第二处。
 
 **自动压缩失败、被取消。** pi 失败时同样不挡住后面的事，发的是一个带 [`Auto-compaction failed: …`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L3390) 的 `compaction_end`，我们分成了 `compaction_end` 和 `compaction_failed` 两个事件。pi 在压缩时[把 Esc 换成取消压缩](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3899)，[`_prepareRun` 不看压缩的结果](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2016)，取消的只是压缩；我们的 Ctrl+C 连这句话一起取消。
@@ -869,7 +913,8 @@ ok  	afz/tools	6.871s
 - `EstimateContextTokens`：最后一次用量加后面的字符数 / 4；会话自己的估算再去掉过期的用量、补上系统提示词。
 - `FindCutPoint`：只切在用户消息上，留下至少 `KeepRecentTokens`。
 - `Summarize`：把对话写成文字，要一份四节的摘要，可以带上次的摘要和你的说明；出错、中断、截断、空白都返回 `summarize: ` 开头的错误。
-- `AgentSession.Compact`、开始运行前的自动压缩，事件 `compaction_end` 和 `compaction_failed`；`agent.AgentEvent` 只剩 `Type()`，上层可以加自己的事件。
+- `AgentSession.Compact`、开始运行前的自动压缩，事件 `compaction_end` 和 `compaction_failed`；压缩不会让对话变小时返回 `ErrCompactionNotSmaller`，什么都不记；`agent.AgentEvent` 只剩 `Type()`，上层可以加自己的事件。
+- 窗口必须大于 `ReserveTokens` 加 `KeepRecentTokens`，`CreateAgentSession` 和 `afz` 都检查。
 - 交互模式的 `/compact [说明]`，print 模式在标准错误上的一行，`afz` 的 `AFZ_CONTEXT_WINDOW`。
 
 估算总有不准的时候，接口也会因为别的原因出错：限流、服务暂时不可用，回答写到一半被截断。下一章处理出错与重试：哪些错误值得再试一次，等多久，上下文溢出时先压缩再重试。
