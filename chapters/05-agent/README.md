@@ -827,7 +827,7 @@ FAIL	afz/agent	0.397s
 FAIL
 ```
 
-地址和耗时每次不一样。`-race` 让 Go 在编译时给每次内存读写加上记录，运行时发现两个 goroutine 不经过锁之类的同步就碰了同一块内存，就打出这样的报告，这叫数据竞争（data race）。报告读两段就够：goroutine 9 在 `Steer` 里读 `a.steering`，goroutine 8 在 `drain` 里写过它，中间没有锁。
+地址和耗时每次不一样。`-race` 让 Go 在编译时给每次内存读写加上记录，两个 goroutine 访问同一块内存，其中至少一个在写，而且这两次访问之间没有同步，就发生了数据竞争（data race）。检测器在运行时发现这种情况，就会打印上面的报告。报告读两段就够：goroutine 9 在 `Steer` 里读 `a.steering`，goroutine 8 在 `drain` 里写过它，中间没有锁。
 
 不带 `-race` 时测试照样通过，这才是麻烦的地方。数据竞争不是每次都出事，出了事也不一定被这个测试看出来。它出事时可能是丢了一句插话，或者一句话进了两次对话，而且偶尔才发生一次。所以这套代码的测试总是带着 `-race` 跑。把 `agent/agent.go` 改回去。
 
@@ -901,7 +901,7 @@ panic: runtime error: invalid memory address or nil pointer dereference
 
 `Agent` 照的是 pi 的 [`packages/agent/src/agent.ts`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent.ts)，循环那一半照的是 [`agent-loop.ts`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts)。下面每一条都对着 `v1.7.0` 的源码。
 
-**取队列的三个时机一样。** pi 的 `runLoop` [开始时取一次插话](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts#L185)，注释说用户可能在等的时候打了字；[每轮 `turn_end` 之后再取](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts#L304)；[agent 本来要停时取后续消息](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts#L311)。内外两层循环、[出错或中断时直接结束](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts#L254)，我们照的就是这些。pi 的文档对插话的描述是：[插话被取到时，当前助手消息里的工具调用都已经做完](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/README.md#L422)；后续消息[只在没有工具调用、也没有插话时才看](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/README.md#L427)。
+**什么时候取队列。** pi 的 `runLoop` [开始时取一次插话](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts#L185)，注释说用户可能在等的时候打了字；[每轮 `turn_end` 之后再取](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts#L304)；[agent 本来要停时取后续消息](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts#L311)。如果上一次没有取到插话，pi 在准备好下一轮后[还会再查一次](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts#L209)，接住准备期间到达的消息。教程的循环省略了这一步。内外两层循环、[出错或中断时直接结束](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts#L254)，我们照的就是这些。pi 的文档对插话的描述是：[插话被取到时，当前助手消息里的工具调用都已经做完](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/README.md#L422)；后续消息[只在没有工具调用、也没有插话时才看](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/README.md#L427)。
 
 **pi 的队列有两种取法，默认一次一条。** pi 的队列是 [`PendingMessageQueue`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent.ts#L149)，它有一个 `mode`：[`all` 取走全部，`one-at-a-time` 只取最早的一条](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent.ts#L165)，剩下的[留给下一个取队列的时机](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/types.ts#L53)。两个队列[默认都是 `one-at-a-time`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent.ts#L255)。照 pi 的默认，试验 3 那两句会分两轮进对话，模型先回答第一句，再看到第二句。我们只做了「一次取全部」这一种，pi 的源码和文档没有写为什么默认一次一条。
 

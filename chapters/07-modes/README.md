@@ -138,7 +138,7 @@ go run ./demo -i
 
 ## 动手试七次
 
-下面的试验，每个都写明改哪个文件。每做完一个，用 `git checkout` 把改过的文件改回原样，再做下一个。
+下面的试验，每个都写明改哪个文件。每做完一个，在本章目录用 `git restore -- 文件路径` 撤销本次练习的改动，再做下一个。
 
 ### 试验 1：删掉一个 `MarshalJSON`
 
@@ -167,7 +167,7 @@ signal: broken pipe
 
 第 4、5 行的用户消息变成了 `{"Text":"hello.sh 是做什么的？"}`。`role` 没了，`text` 成了大写开头的 `Text`。`UserMessage` 是一个只有 `Text` 字段的结构体。标准库 `encoding/json` 的默认做法，是把结构体每个导出的字段写成一个键，键名照抄字段名。角色是 `Role()` 方法返回的，不是字段，默认做法看不见它。读这一行的程序分不清这句话是谁说的。
 
-刚才删掉的那个方法就是来接管这件事的。一个类型有 `MarshalJSON` 方法，`json.Marshal` 遇到它就不自己动手，而是调用这个方法，拿它返回的字节当结果。改回去（`git checkout ai/json.go`）。
+刚才删掉的那个方法就是来接管这件事的。一个类型有 `MarshalJSON` 方法，`json.Marshal` 遇到它就不自己动手，而是调用这个方法，拿它返回的字节当结果。改回去（`git restore -- ai/json.go`）。
 
 ### 试验 2：参数不是合法的 JSON
 
@@ -226,7 +226,7 @@ exit status 1
 
 事件流写到第 8 行就断了，程序报错退出。最后的 `unexpected end of JSON input` 说的是：`json.Marshal` 嵌入之前要检查那段字节是不是合法的 JSON，`{"pa` 不是，这个事件就编码失败了。错误信息里类型名的写法随 Go 的版本变，你那边不一定和这里一字不差。
 
-读事件流的程序这时看到的是：工具调用开始了，然后什么都没有了。写成字符串就没有这个问题。字符串里装什么都行，模型发来什么就写什么，读回来一个字节都不差。第 8 章把对话存进文件，用的也是这种写法，存进去的东西得能原样读回来。代价是读的人要多解析一次。把两个文件都改回去（`git checkout ai/json.go demo/main.go`）。
+读事件流的程序这时看到的是：工具调用开始了，然后什么都没有了。写成字符串就没有这个问题。字符串里装什么都行，模型发来什么就写什么，读回来一个字节都不差。第 8 章把对话存进文件，用的也是这种写法，存进去的东西得能原样读回来。代价是读的人要多解析一次。把两个文件都改回去（`git restore -- ai/json.go demo/main.go`）。
 
 ### 试验 3：每次更新都带上整条消息
 
@@ -282,7 +282,7 @@ exit status 1
    57261
 ```
 
-把 `agent/json.go` 改回去（`git checkout agent/json.go`），回答还是十倍长，再量：
+把 `agent/json.go` 改回去（`git restore -- agent/json.go`），回答还是十倍长，再量：
 
 ```
    14555
@@ -359,15 +359,19 @@ exit status 1
 
 ```diff
  	}
++	var cue sync.Once
 +	s.Subscribe(func(e agent.AgentEvent) {
 +		if e.Type() == "agent_end" {
-+			time.Sleep(5 * time.Second)
++			cue.Do(func() {
++				fmt.Println("现在输入第二句")
++				time.Sleep(5 * time.Second)
++			})
 +		}
 +	})
  	interrupts := make(chan os.Signal, 1)
 ```
 
-这个监听器比 `RunInteractive` 的监听器登记得早，每次运行的 `agent_end` 都先在它这里停 5 秒。再把交互模式里处理这种情况的两行注释掉，`modes/interactive.go`：
+这个监听器比 `RunInteractive` 的监听器登记得早，第一次收到 `agent_end` 时，它先打印提示，再停 5 秒。再把交互模式里处理这种情况的两行注释掉，`modes/interactive.go`：
 
 ```diff
  			if err == nil && !endedBadly(s.Messages()) && queued {
@@ -378,12 +382,13 @@ exit status 1
  			}
 ```
 
-运行 `go run ./demo -i`，输入 `你好`，等它把话说完。说完以后 `> ` 不会马上出来，这 5 秒里运行还没结束。就在这时输入 `第二句` 回车，然后等 `> ` 出来，再输入 `第三句` 回车：
+运行 `go run ./demo -i`，输入 `你好`，看到 `现在输入第二句` 后，在 5 秒内输入 `第二句` 并回车，然后等 `> ` 出来，再输入 `第三句` 回车：
 
 ```
 == 交互模式（假模型）==
 > 你好
 你好！我是离线的演示模型，回答都是写好的，每一小段之间会停一会儿，好让你来得及动手。趁我还在说，输入一行再回车，试试插话：它会在这一轮结束后送到。也可以按 Ctrl+C 打断我，打断之后还能接着聊。
+现在输入第二句
 第二句
 (已插话，这一轮结束后送到)
 (有插话还没送到，会和你的下一条消息一起发出)
@@ -398,12 +403,13 @@ exit status 1
 
 ![标着 agent_end 的卷帘门刚拉下来，铁头刚把写着「第二句」的纸条放进门外标着 Steer 的托盘，嘴张成小圆圈，指着关上的门：里面没人会再来取](illustration/04-a-moment-too-late.png)
 
-把 `modes/interactive.go` 改回去（`git checkout modes/interactive.go`），监听器留着，再来一遍。这次只输入 `你好` 和 `第二句`：
+把 `modes/interactive.go` 改回去（`git restore -- modes/interactive.go`），监听器留着，再来一遍。这次输入 `你好`，看到同一条提示再输入 `第二句`：
 
 ```
 == 交互模式（假模型）==
 > 你好
 你好！我是离线的演示模型，回答都是写好的，每一小段之间会停一会儿，好让你来得及动手。趁我还在说，输入一行再回车，试试插话：它会在这一轮结束后送到。也可以按 Ctrl+C 打断我，打断之后还能接着聊。
+现在输入第二句
 第二句
 (已插话，这一轮结束后送到)
 [工具] read {"path":"hello.sh"}

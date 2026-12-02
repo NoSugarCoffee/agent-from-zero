@@ -96,7 +96,7 @@ token 是模型数文字的单位，一个 token 大约是一个英文单词的�
 
 ## 动手试九次
 
-试验 1 到 6 和试验 8 改代码再运行，每做完一个就用 `git checkout` 把改过的文件改回原样，再做下一个。试验 7 和 9 不改代码。
+试验 1 到 6 和试验 8 改代码再运行，每做完一个就在本章目录用 `git restore -- 文件路径` 撤销本次练习的改动，再做下一个。试验 7 和 9 不改代码。
 
 ### 试验 1：留多一点，留少一点
 
@@ -158,7 +158,7 @@ Compact：458 → 408 tokens。会话文件新增的一行：
 
 ![桌上一排纸条：\[read\] 和 toolResult 用回形针别在一起，后面是 assistant；铁头侧身站在 assistant 后面，把张开的剪刀伸到红色虚线上，右边是 user 和 assistant](illustration/02-cut-before-user.png)
 
-假模型不检查这条规则，所以 demo 照样跑完了，这正是它危险的地方：离线测试看不出来，接上真模型，压缩后的每一次请求都会失败。测试会抓住它：
+假模型会接受这段对话，所以光跑 demo 看不出问题。下面的离线测试会检查每条工具结果前面是否有对应的调用：
 
 ```
 go test ./harness -run TestFindCutPointNeverSplitsAToolCall

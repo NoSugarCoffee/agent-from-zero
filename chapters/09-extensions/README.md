@@ -74,7 +74,7 @@ demo 在一个临时目录里放了 `hello.sh`，用假模型跑了四段，每�
 
 ## 动手试六次
 
-试验 1 改 `harness/agent_session.go`，试验 2 到 5 改 `demo/main.go`，改完运行 `go run ./demo`；试验 6 不改代码。每做完一个，就用 `git checkout` 把改过的文件改回原样，再做下一个。
+试验 1 改 `harness/agent_session.go`，试验 2 到 5 改 `demo/main.go`，改完运行 `go run ./demo`；试验 6 不改代码。每做完一个，就在本章目录用 `git restore -- 文件路径` 撤销本次练习的改动，再做下一个。
 
 ### 试验 1：拿掉 `ConvertToLLM`
 
@@ -99,7 +99,7 @@ echo hello
 
 对话里还是三条，`bashExecution` 还在；模型那边只剩一条。你跑过 `cat hello.sh` 这件事，从模型的视野里消失了，你问「这个脚本」，它不知道是哪个。
 
-没人告诉循环怎么翻译时，循环只留下它认识的三种消息，其余的扔掉。它不知道 `bashExecution` 是什么意思，也不该知道，懂这个类型的是定义它的 harness。所以由 harness 交给循环一个翻译函数，这就是四个钩子里的 `ConvertToLLM`。改回去（`git checkout harness/agent_session.go`）。
+没人告诉循环怎么翻译时，循环只留下它认识的三种消息，其余的扔掉。它不知道 `bashExecution` 是什么意思，也不该知道，懂这个类型的是定义它的 harness。所以由 harness 交给循环一个翻译函数，这就是四个钩子里的 `ConvertToLLM`。改回去（`git restore -- harness/agent_session.go`）。
 
 ### 试验 2：拿掉 `protectedpaths`
 

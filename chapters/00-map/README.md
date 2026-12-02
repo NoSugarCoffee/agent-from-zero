@@ -39,7 +39,7 @@
 | 执行环境与安全 | 模型生成的命令不可信：沙箱、权限确认 | `docs/security.md`、`docs/containerization.md`、`packages/durable/src/env/` | [第 10 章](../10-sandbox/) |
 | 上下文压缩 | 对话超出窗口时摘要旧内容 | `core/compaction/` | [第 11 章](../11-compaction/) |
 | 出错与重试 | 限流、断流、输出被截断 | `core/agent-session.ts` | [第 12 章](../12-retry/) |
-| 技能与模板 | 说明按需加载，不占上下文 | `core/skills.ts`、`core/prompt-templates.ts` | [第 13 章](../13-skills/) |
+| 技能与模板 | 系统提示词只列技能的名字、描述和路径，用到时再读正文 | `core/skills.ts`、`core/prompt-templates.ts` | [第 13 章](../13-skills/) |
 | 测试 | 用假模型让 agent 的行为可重复 | `packages/ai/src/providers/faux.ts` | 贯穿每章 |
 | 外部工具接入（MCP） | 接别人写好的工具 | `packages/mcp` | [终章](../14-beyond/)，只讲不写 |
 | 多 agent | 子 agent、后台任务 | `examples/extensions/subagent`、`packages/durable` | [终章](../14-beyond/)，只讲不写 |
@@ -114,7 +114,7 @@ git -C pi checkout v1.7.0
 
 11. **第二轮。** 有了工具结果，内层循环再转一次。这次模型只回答文字，没有工具调用；插话和后续消息两个队列也都是空的，循环发出 [`agent_end`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts#L329)。
 
-12. **持久化贯穿全程。** 每个事件先经过 [`Agent.processEvents`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent.ts#L575) 更新内存里的状态，再到 [`AgentSession._handleAgentEvent`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L1168)：转给扩展，转给订阅者，并在每个 `message_end` 调用 [`sessionManager.appendMessage`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L1234)。[`appendMessage`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1226) 向会话文件追加一行，这一行的 [`parentId`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1230) 指向上一条记录。
+12. **持久化贯穿全程。** 每个事件先经过 [`Agent.processEvents`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent.ts#L575) 更新内存里的状态，再到 [`AgentSession._handleAgentEvent`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L1168)：转给扩展，转给订阅者，并在每个 `message_end` 调用 [`sessionManager.appendMessage`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L1234)。[`appendMessage`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1226) 先把记录加入会话树。新会话收到第一条用户或助手消息时，[把会话头和已有记录一起写入文件](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1184)，之后逐条追加。每条记录的 [`parentId`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1230) 指向上一条记录。
 
 13. **循环之后。** 回到 `_startRun`，[`_handlePostAgentRun`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L2064) 决定要不要重试、压缩，或者接着处理排队的消息。都不需要，就[发出 `agent_settled`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L1143)，`session.prompt` 返回。print 模式在 [`text` 输出模式下](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/print-mode.ts#L145)打印最后一条助手消息的文字，你在终端里看到回答。
 

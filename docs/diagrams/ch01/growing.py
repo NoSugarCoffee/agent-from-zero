@@ -32,10 +32,10 @@ SIZE = 13
 PARTIAL, TOOL = 470, 690
 
 sheet = Sheet(1040, 600, title="每到一行，程序手里的回答长一点",
-              subtitle="左边是屏幕上的一行；右边是这一行的事件随身带着的 Partial，红色是这一行新到的部分")
+              subtitle="左边是事件，右边是到这一刻收到的回答，红色标出新到的部分")
 
 sheet.label(42, 104, "屏幕上的一行", size=14, tone="grey")
-sheet.label(PARTIAL, 104, "Partial：到这一刻为止的回答", size=14, tone="grey")
+sheet.label(PARTIAL, 104, "回答快照（Partial / Message）", size=14, tone="grey")
 sheet.line(30, 116, 1010, 116, tone="pencil", weight=1.2)
 
 
@@ -68,12 +68,12 @@ sheet.label(TOOL + text_width("[1] read  ", SIZE, mono=True) + 4, y_tool_start, 
 y_end = TOP + 10 * STEP
 sheet.label(TOOL + text_width('[1] read  {"path":"notes.txt"}', SIZE, mono=True) + 12, y_end, "参数完整", size=14, bold=True)
 y_done = TOP + 11 * STEP
-sheet.label(PARTIAL, y_done, "回答完整了，结束原因 toolUse，用量 输入 7 输出 8", size=14, bold=True)
+sheet.label(PARTIAL, y_done, "Message：回答完整了，结束原因 toolUse，用量 输入 7 输出 8", size=14, bold=True)
 
 sheet.tietou(872, 128, 112, pose="pointing-left")
 sheet.label(700, 176, "红色的，是这一行新到的", size=14.5)
 sheet.arrow(694, 171, 664, 171, tone="accent", weight=1.6)
 
-sheet.label(30, 570, "[0] 是第 0 块（那句话），[1] 是第 1 块（工具调用）。右边每一行都是一条完整的 AssistantMessage，只是还没写完。",
+sheet.label(30, 570, "[0] 是第 0 块（那句话），[1] 是第 1 块（工具调用）。前 11 行取自 Partial，最后一行取自 done 的 Message。",
             size=13, tone="grey")
 sheet.save("chapters/01-messages/diagram/growing.svg")
