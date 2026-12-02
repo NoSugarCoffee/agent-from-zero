@@ -218,6 +218,42 @@ func sessionFiles(t *testing.T, home string) []string {
 	return files
 }
 
+func TestContinueLegacySession(t *testing.T) {
+	home := t.TempDir()
+	d := deps{UserHomeDir: func() (string, error) { return home, nil }, Now: time.Now}
+	for _, tc := range []struct {
+		cwd, oldDir string
+		safe        bool
+	}{
+		{"/work", "--work--", true},
+		{"/work-", "--work---", true},
+		{"/other", "--Other--", false},
+		{"/work/a/b", "--work-a-b--", false},
+		{"/work/a-b", "--work-a-b--", false},
+	} {
+		t.Run(tc.cwd, func(t *testing.T) {
+			old := filepath.Join(home, ".afz", "sessions", tc.oldDir, "old.jsonl")
+			if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(old, []byte(`{"type":"session","version":1}`+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			session, err := openSession(d, tc.cwd, sessionChoice{continueLast: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (session.Path() == old) != tc.safe {
+				t.Errorf("continuing in %q opened %q; legacy file should be continued automatically: %t", tc.cwd, session.Path(), tc.safe)
+			}
+			session, err = openSession(d, tc.cwd, sessionChoice{path: old})
+			if err != nil || session.Path() != old {
+				t.Fatalf("opening an explicit legacy path failed: %v", err)
+			}
+		})
+	}
+}
+
 func TestRunSavesAndContinuesASession(t *testing.T) {
 	first := ai.NewFaux(ai.FauxMessage(ai.TextContent{Text: "甲的回答"}))
 	d, _, stderr := testDeps(t, fullEnv, first)

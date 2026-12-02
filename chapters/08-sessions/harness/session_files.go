@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,19 +12,51 @@ import (
 	"unicode/utf8"
 )
 
-// SessionDir is where the sessions of cwd live: <home>/.afz/sessions/--<cwd with every path separator turned into a dash, leading separator dropped>--
+// SessionDir keys new sessions by the full working directory. A fixed-width hex
+// digest also fits one directory entry when cwd itself is hundreds of bytes long.
 func SessionDir(home, cwd string) string {
-	isSeparator := func(r rune) bool { return r < utf8.RuneSelf && os.IsPathSeparator(uint8(r)) }
-	if r, size := utf8.DecodeRuneInString(cwd); isSeparator(r) {
-		cwd = cwd[size:]
+	digest := sha256.Sum256([]byte(filepath.Clean(cwd)))
+	return filepath.Join(home, ".afz", "sessions", fmt.Sprintf("%x", digest))
+}
+
+// MostRecentProjectSession prefers the current layout. Older session headers
+// contain no working directory, so an ambiguous legacy name cannot identify a project.
+func MostRecentProjectSession(home, cwd string) (string, bool, error) {
+	dir := SessionDir(home, cwd)
+	path, found, err := MostRecentSession(dir)
+	if found || err != nil {
+		return path, found, err
 	}
-	name := strings.Map(func(r rune) rune {
-		if isSeparator(r) {
-			return '-'
+
+	name := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(cwd)), "/")
+	if strings.Contains(name, "/") || !utf8.ValidString(name) || strings.ContainsRune(name, utf8.RuneError) {
+		return "", false, nil
+	}
+	for i := range name {
+		if name[i] == '-' {
+			// A dash could have been the separator between two real path components.
+			other := "/" + name[:i] + "/" + name[i+1:]
+			if filepath.Clean(other) == other {
+				return "", false, nil
+			}
 		}
-		return r
-	}, cwd)
-	return filepath.Join(home, ".afz", "sessions", "--"+name+"--")
+	}
+
+	parent := filepath.Dir(dir)
+	entries, err := os.ReadDir(parent)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("harness: list session directories: %w", err)
+	}
+	// Compare the stored spelling even on a case-insensitive filesystem.
+	for _, entry := range entries {
+		if entry.IsDir() && entry.Name() == "--"+name+"--" {
+			return MostRecentSession(filepath.Join(parent, entry.Name()))
+		}
+	}
+	return "", false, nil
 }
 
 // NewSessionPath names a new file in dir after the moment it is created, in UTC: 20261201T030405.000000000Z.jsonl
