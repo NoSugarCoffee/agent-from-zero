@@ -1,0 +1,31 @@
+chapters/08-sessions/README.md
+  s_864bfb2e1128ac::t_8d97a2ada0d50b 578,609-616
+chapters/08-sessions/harness/session_files_test.go
+  s_864bfb2e1128ac::t_4c0488cfad210c 31-54
+chapters/09-extensions/harness/session_files_test.go
+  s_864bfb2e1128ac::t_494386f23919d6 31-54
+chapters/10-sandbox/harness/session_files_test.go
+  s_864bfb2e1128ac::t_f9117a0b39c569 31-54
+chapters/11-compaction/harness/session_files_test.go
+  s_864bfb2e1128ac::t_1771e95fc49edd 31-54
+chapters/12-retry/harness/session_files_test.go
+  s_864bfb2e1128ac::t_318b35a3b71a09 31-54
+chapters/13-skills/harness/session_files_test.go
+  s_864bfb2e1128ac::t_f5150bc88b7884 31-54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "287de1ab60a4c54c2ffbd65e6e59e14f93a37130",
+  "prompts": {},
+  "sessions": {
+    "s_864bfb2e1128ac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2360d-161a-74a1-adec-43541fb4e299",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
