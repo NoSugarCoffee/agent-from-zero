@@ -335,30 +335,94 @@ func TestMapCoversEveryWrittenChapter(t *testing.T) {
 	}
 }
 
+// Every chapter is written, so the test takes the last coded one away, the way the map
+// looked before it was written, and checks that writing it turns only its own blocks.
 func TestNextChapterTurnsOnlyItsBlocksWritten(t *testing.T) {
 	siteMap, chapters := loadRealMap(t)
-	const dir = "11-compaction"
-	next := siteMap
-	next.Entries = maps.Clone(siteMap.Entries)
-	for key, entry := range next.Entries {
-		if strings.HasPrefix(entry.Where, "第 11 章 ") {
-			entry.Chapters = []string{dir}
-			next.Entries[key] = entry
+	const dir, mark = "13-skills", "13"
+	before := siteMap
+	before.Entries = maps.Clone(siteMap.Entries)
+	for key, entry := range before.Entries {
+		if slices.Contains(entry.Chapters, dir) {
+			entry.Chapters = nil
+			before.Entries[key] = entry
 		}
 	}
-	withNext := append(append([]Chapter{}, chapters...), Chapter{Dir: dir, Label: "第 11 章", Title: "上下文压缩"})
-	if err := next.Check(withNext); err != nil {
-		t.Fatalf("map data with chapter 11 listed must pass: %v", err)
+	before.Summaries = maps.Clone(siteMap.Summaries)
+	delete(before.Summaries, dir)
+	withoutNext := slices.DeleteFunc(slices.Clone(chapters), func(c Chapter) bool { return c.Dir == dir })
+	if len(withoutNext) != len(chapters)-1 {
+		t.Fatalf("chapters/ has no %s", dir)
 	}
-	before := siteMap.Written(chapters)
-	after := next.Written(withNext)
+	if err := before.Check(withoutNext); err != nil {
+		t.Fatalf("map data without chapter 13 listed must pass: %v", err)
+	}
+	if err := siteMap.Check(chapters); err != nil {
+		t.Fatalf("map data with chapter 13 listed must pass: %v", err)
+	}
+	after := siteMap.Written(chapters)
+	beforeWritten := before.Written(withoutNext)
 	for _, layer := range siteMap.Layers {
 		for _, block := range layer.Blocks {
-			turned := after[block.Key] && !before[block.Key]
-			if want := block.Mark == "11"; turned != want {
+			turned := after[block.Key] && !beforeWritten[block.Key]
+			if want := block.Mark == mark; turned != want {
 				t.Errorf("block %q (mark %q, key %q): turned written=%v, want %v", block.Name, block.Mark, block.Key, turned, want)
 			}
 		}
+	}
+}
+
+// With every chapter written, the real data has no unwritten block; this one unwrites chapter 11
+// to keep checking that a block whose chapter does not exist gets no link and no picture.
+func TestUnwrittenBlockHasNoLink(t *testing.T) {
+	siteMap, chapters := loadRealMap(t)
+	unwritten := siteMap
+	unwritten.Entries = maps.Clone(siteMap.Entries)
+	entry := unwritten.Entries["compact"]
+	entry.Chapters = nil
+	unwritten.Entries["compact"] = entry
+	without := slices.DeleteFunc(slices.Clone(chapters), func(c Chapter) bool { return c.Dir == "11-compaction" })
+	page := newHomePage(unwritten, without, map[string]string{"11-compaction": "11-compaction/illustration/01-x.png"}, "")
+	if got := page.Data.Cards["compact"]; got.Href != "" || got.Picture != "" {
+		t.Errorf("unwritten card must have no link or picture: got %+v", got)
+	}
+	for _, layer := range page.Layers {
+		for _, block := range layer.Blocks {
+			if block.Key == "compact" && (block.Href != "" || block.Class != "todo") {
+				t.Errorf("unwritten block %q: class %q, href %q; want todo and no link", block.Name, block.Class, block.Href)
+			}
+		}
+	}
+}
+
+// With every chapter written, the real data plans nothing; this adds one planned chapter, and one
+// whose directory already exists, to keep checking how a planned chapter is shown.
+func TestPlannedChapterIsPlainText(t *testing.T) {
+	siteMap, chapters := loadRealMap(t)
+	planned := siteMap
+	planned.Planned = []PlannedChapter{{Label: "第 13 章", Title: "技能与提示词模板"}, {Label: "第 15 章", Title: "计划中的一章"}}
+	out := t.TempDir()
+	last := len(chapters) - 1
+	chapterPath, homePath := filepath.Join(out, "chapter.html"), filepath.Join(out, "home.html")
+	if err := writePage(chapterPath, chapterTemplate, newChapterPage(planned, chapters, last)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePage(homePath, homeTemplate, newHomePage(planned, chapters, map[string]string{}, "")); err != nil {
+		t.Fatal(err)
+	}
+	const shown = `<li class="todo"><span class="no">第 15 章</span>`
+	chapter := readFile(t, chapterPath)
+	sidebar := between(t, chapter, `<nav class="chapters-nav"`, `</nav>`)
+	if !strings.Contains(sidebar, shown+"计划中的一章</li>") || strings.Count(sidebar, `class="todo"`) != 1 {
+		t.Errorf("sidebar must list only the unwritten planned chapter, as plain text:\n%s", sidebar)
+	}
+	pager := between(t, chapter, `<nav class="pager"`, `</nav>`)
+	if !strings.Contains(pager, "下一章还没写") || !strings.Contains(pager, "第 15 章 计划中的一章") || strings.Contains(pager, `rel="next"`) {
+		t.Errorf("the last written chapter's pager must name the planned chapter without a link:\n%s", pager)
+	}
+	list := between(t, scriptElement.ReplaceAllString(readFile(t, homePath), ""), `<ol class="chapters">`, `</ol>`)
+	if !strings.Contains(list, shown+`<span class="title">计划中的一章</span></li>`) || strings.Count(list, `class="todo"`) != 1 {
+		t.Errorf("homepage chapter list must show only the unwritten planned chapter, without a link:\n%s", list)
 	}
 }
 
@@ -386,9 +450,13 @@ func TestMapEntriesPointAtKnownChapters(t *testing.T) {
 			}
 		}
 	}
+	// Every block a chapter codes is written; the closing chapter exists, but its blocks stay told.
 	written := siteMap.Written(chapters)
-	if !written["loop"] || !written["sandbox"] || written["compact"] || written["end"] {
+	if !written["loop"] || !written["sandbox"] || !written["compact"] || !written["retry"] || !written["skills"] || written["end"] {
 		t.Errorf("unexpected written keys: %v", written)
+	}
+	if readable := siteMap.Readable(chapters); !readable["end"] || !readable["skills"] {
+		t.Errorf("entries whose chapters exist must be readable: %v", readable)
 	}
 }
 
@@ -420,7 +488,6 @@ func between(t *testing.T, page, start, end string) string {
 	return part
 }
 
-var linkedPlanned = regexp.MustCompile(`<a[^>]*>[^<]*第 11 章`)
 var sectionLink = regexp.MustCompile(`href="#(s-\d+)"`)
 
 func TestChapterPageHasNavigation(t *testing.T) {
@@ -435,13 +502,19 @@ func TestChapterPageHasNavigation(t *testing.T) {
 	}
 
 	sidebar := between(t, page, `<nav class="chapters-nav"`, `</nav>`)
-	for _, dir := range []string{"00-map", "01-messages", "02-real-model", "03-tools", "04-agent-loop", "05-agent", "06-harness", "07-modes", "08-sessions", "09-extensions", "10-sandbox"} {
+	for _, dir := range []string{"00-map", "01-messages", "02-real-model", "03-tools", "04-agent-loop", "05-agent", "06-harness", "07-modes", "08-sessions", "09-extensions", "10-sandbox", "11-compaction", "12-retry", "13-skills", "14-beyond"} {
 		if !strings.Contains(sidebar, `href="../`+dir+`/"`) {
 			t.Errorf("sidebar has no link to %s", dir)
 		}
 	}
-	if !strings.Contains(sidebar, "第 11 章") || linkedPlanned.MatchString(sidebar) {
-		t.Errorf("sidebar must list 第 11 章 as plain text:\n%s", sidebar)
+	// No chapter is planned any more, so nothing in the list is plain text.
+	if strings.Contains(sidebar, `class="todo"`) {
+		t.Errorf("sidebar lists a chapter as not written:\n%s", sidebar)
+	}
+
+	last := between(t, readPage(t, out, "14-beyond"), `<nav class="pager"`, `</nav>`)
+	if !strings.Contains(last, `rel="prev" href="../13-skills/"`) || strings.Contains(last, `rel="next"`) || strings.Contains(last, "下一章还没写") {
+		t.Errorf("the closing chapter's pager must lead back to chapter 13 and nowhere further:\n%s", last)
 	}
 
 	footer := between(t, page, `<footer`, `</footer>`)
@@ -515,6 +588,9 @@ func TestHomeShowsTheWholeMapWithoutScript(t *testing.T) {
 			t.Errorf("homepage lacks planned chapter %q", planned.Title)
 		}
 	}
+	if len(siteMap.Unwritten(chapters)) == 0 && strings.Contains(between(t, markup, `<ol class="chapters">`, `</ol>`), `class="todo"`) {
+		t.Error("every chapter is written, but the chapter list shows one as not written")
+	}
 	// A block's link is its chapter, so the map is a table of contents without the card.
 	for _, layer := range siteMap.Layers {
 		for _, block := range layer.Blocks {
@@ -546,14 +622,20 @@ func TestHomeShowsTheWholeMapWithoutScript(t *testing.T) {
 			t.Errorf("card %q does not carry entry text: got %+v", key, card)
 		}
 	}
-	if want := []string{"messages", "real", "tools", "loop", "agent", "ctx", "print", "ui", "session", "ext", "sandbox"}; !slices.Equal(data.Tour, want) {
+	if want := []string{"messages", "real", "tools", "loop", "agent", "ctx", "print", "ui", "session", "ext", "sandbox", "compact", "retry", "skills"}; !slices.Equal(data.Tour, want) {
 		t.Errorf("tour = %v, want the written entries in chapter order %v", data.Tour, want)
 	}
 	if got := data.Cards["messages"]; got.Href != "01-messages/" || got.Picture != "01-messages/illustration/01-one-at-a-time.png" {
 		t.Errorf("written card links and pictures its chapter: got %+v", got)
 	}
-	if got := data.Cards["compact"]; got.Href != "" || got.Picture != "" {
-		t.Errorf("unwritten card must have no link or picture: got %+v", got)
+	// The told card leads to the closing chapter that describes it, and so does each of its blocks.
+	if got := data.Cards["end"]; got.Href != "14-beyond/" {
+		t.Errorf("told card must link the closing chapter: got %+v", got)
+	}
+	for _, name := range []string{"外部工具接入", "多 agent", "RPC · SDK"} {
+		if !regexp.MustCompile(`<a class="block todo told[^"]*" href="14-beyond/"[^>]*>` + regexp.QuoteMeta(name) + `<`).MatchString(markup) {
+			t.Errorf("told block %q is not a dotted link to 14-beyond/", name)
+		}
 	}
 
 	card := between(t, markup, `<aside class="card"`, `</aside>`)
@@ -592,7 +674,7 @@ func TestHomeMarksWrittenBlocks(t *testing.T) {
 				continue
 			}
 			entry := siteMap.Entries[block.Key]
-			done = done && written[block.Key]
+			done = done && (written[block.Key] || entry.Told)
 			if written[block.Key] != strings.Contains(class, " written ") || written[block.Key] == strings.Contains(class, " todo ") {
 				t.Errorf("block %q: class %q, written=%v", block.Name, class, written[block.Key])
 			}
@@ -602,8 +684,11 @@ func TestHomeMarksWrittenBlocks(t *testing.T) {
 		}
 		layerDone[layer.Name] = done
 	}
-	if !layerDone["模型层"] || layerDone["界面"] {
-		t.Fatalf("real data should have 模型层 done and 界面 not: %v", layerDone)
+	// Every block is written or told, so no layer is left unfinished.
+	for name, done := range layerDone {
+		if !done {
+			t.Errorf("layer %q should show 写好了: %v", name, layerDone)
+		}
 	}
 
 	layers := layerMarkup.FindAllStringSubmatch(markup, -1)
@@ -830,5 +915,27 @@ func TestDescriptionIsTheFirstPlainSentence(t *testing.T) {
 		if got := Describe([]byte(c.source)); got != c.want {
 			t.Errorf("Describe(%q) = %q, want %q", c.source, got, c.want)
 		}
+	}
+}
+
+func TestLayerIsDoneWhenEveryBlockIsWrittenOrTold(t *testing.T) {
+	siteMap := Map{
+		Layers: []Layer{
+			{Name: "完成", Blocks: []Block{{Name: "甲", Key: "a"}, {Name: "乙", Key: "told"}}},
+			{Name: "未完", Blocks: []Block{{Name: "甲", Key: "a"}, {Name: "丙", Key: "todo"}}},
+		},
+		Entries: map[string]Entry{
+			"a":    {Chapters: []string{"01-a"}},
+			"told": {Chapters: []string{"02-end"}, Told: true},
+			"todo": {Chapters: []string{"03-later"}},
+		},
+	}
+	chapters := []Chapter{{Dir: "01-a"}, {Dir: "02-end"}}
+	page := newHomePage(siteMap, chapters, map[string]string{}, "")
+	if !page.Layers[0].Done {
+		t.Errorf("a layer of written and told blocks must be done")
+	}
+	if page.Layers[1].Done {
+		t.Errorf("a layer with an unwritten block that is not told must not be done")
 	}
 }

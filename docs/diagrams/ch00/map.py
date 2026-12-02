@@ -1,12 +1,12 @@
 """Chapter 0: the panorama map, drawn from site/map.json.
 
 Four layers, the model layer at the bottom and the interface at the top, the same layers, block names
-and chapter marks as the site's homepage map: the script reads them from site/map.json, so when a
-chapter is written (chapters 11 to 13 are not yet), update its entry there and run this again; its
-block turns from a dashed box into a washed one by itself. Each block's state comes from its entry:
-chapters listed means written (ink outline, grey wash), told means the final chapter only describes
-it (dotted outline), neither means not written yet (dashed outline, grey name). A band below the
-layers is what runs through all of them; the legend under it shows the three kinds of box.
+and chapter marks as the site's homepage map: the script reads them from site/map.json, so when an
+entry there changes, run this again. Each block's state comes from its entry: told means the final
+chapter only describes it (dotted outline), whether or not that chapter is listed; otherwise chapters
+listed means written (ink outline, grey wash), and none means not written yet (dashed outline, grey
+name). A band below the layers is what runs through all of them; the legend under it shows the kinds
+of box the map has, so with every chapter written it shows two.
 
 The accent marks one thing: the direction the book builds in, from the bottom layer up, with the
 homepage's sentence about it. Tietou stands beside the bottom layer and points at it.
@@ -39,9 +39,9 @@ sheet = Sheet(1150, 662, title="全景地图：一个能用的 agent 由哪几�
 def state(block: dict) -> str:
     """written, todo or told, from the block's entry in map.json."""
     entry = entries[block["key"]]
-    if entry["chapters"]:
-        return "written"
-    return "told" if entry.get("told") else "todo"
+    if entry.get("told"):
+        return "told"
+    return "written" if entry["chapters"] else "todo"
 
 
 def dotted_box(x: float, y: float, w: float, h: float) -> None:
@@ -99,11 +99,16 @@ def chapter_span(kind: str) -> str:
 
 
 legend_y = band_y + 62
-for x, kind, text in [
-    (FRAME_X, "written", f"写好了（{chapter_span('written')}）"),
-    (FRAME_X + 330, "todo", f"还没写（{chapter_span('todo')}）"),
-    (FRAME_X + 640, "told", "终章只讲不写"),
-]:
+kinds = {state(b) for layer in data["layers"] for b in layer["blocks"]}
+legend = []
+if "written" in kinds:
+    legend.append(("written", f"写好了（{chapter_span('written')}）"))
+if "todo" in kinds:
+    legend.append(("todo", f"还没写（{chapter_span('todo')}）"))
+if "told" in kinds:
+    legend.append(("told", "终章只讲不写"))
+for i, (kind, text) in enumerate(legend):
+    x = FRAME_X + i * 330
     if kind == "told":
         dotted_box(x, legend_y, 46, 24)
     else:

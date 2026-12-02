@@ -20,7 +20,7 @@
 
 下面这张图是全书的骨架。不管用什么语言、照着谁写，一个能用的 agent 都要回答图上这些问题。
 
-![全景地图：从下往上四层，模型层、Agent 核心、Harness、界面，每块标着写它的那一章；第 1 到 10 章的块已写好，第 11 到 13 章的还没写，外部工具接入、多 agent 和 RPC · SDK 只在终章讲；底部一条贯穿各层的可观测性与测试](diagram/map.svg)
+![全景地图：从下往上四层，模型层、Agent 核心、Harness、界面，每块标着写它的那一章；第 1 到 13 章的块都已写好；外部工具接入、多 agent 和 RPC · SDK 是点线框，只在终章讲；底部一条贯穿各层的可观测性与测试](diagram/map.svg)
 
 从下往上读。最底下的模型层把各家厂商不一样的接口翻译成同一种消息和事件；provider 指提供模型的厂商或网关。往上一层是 agent 核心，就是前面说的那个循环，加上运行中途喊停、插话的本事。再往上是 harness，最上面是用户碰得到的界面。
 
@@ -37,18 +37,18 @@
 | 会话持久化 | 对话存盘、恢复、分支 | `core/session-manager.ts` | [第 8 章](../08-sessions/) |
 | 扩展机制 | 不改核心就能加工具、拦截调用 | `core/extensions/` | [第 9 章](../09-extensions/) |
 | 执行环境与安全 | 模型生成的命令不可信：沙箱、权限确认 | `docs/security.md`、`docs/containerization.md`、`packages/durable/src/env/` | [第 10 章](../10-sandbox/) |
-| 上下文压缩 | 对话超出窗口时摘要旧内容 | `core/compaction/` | 第 11 章 |
-| 出错与重试 | 限流、断流、输出被截断 | `core/agent-session.ts` | 第 12 章 |
-| 技能与模板 | 说明按需加载，不占上下文 | `core/skills.ts`、`core/prompt-templates.ts` | 第 13 章 |
+| 上下文压缩 | 对话超出窗口时摘要旧内容 | `core/compaction/` | [第 11 章](../11-compaction/) |
+| 出错与重试 | 限流、断流、输出被截断 | `core/agent-session.ts` | [第 12 章](../12-retry/) |
+| 技能与模板 | 说明按需加载，不占上下文 | `core/skills.ts`、`core/prompt-templates.ts` | [第 13 章](../13-skills/) |
 | 测试 | 用假模型让 agent 的行为可重复 | `packages/ai/src/providers/faux.ts` | 贯穿每章 |
-| 外部工具接入（MCP） | 接别人写好的工具 | `packages/mcp` | 终章，只讲不写 |
-| 多 agent | 子 agent、后台任务 | `examples/extensions/subagent`、`packages/durable` | 终章，只讲不写 |
-| 可观测性与评测 | 用量、成本、回归评测 | `packages/telemetry`、`packages/evals` | 终章，只讲不写 |
-| 崩溃恢复 | 进程死掉后从断点继续 | `packages/durable` | 终章，只讲不写 |
+| 外部工具接入（MCP） | 接别人写好的工具 | `packages/mcp` | [终章](../14-beyond/)，只讲不写 |
+| 多 agent | 子 agent、后台任务 | `examples/extensions/subagent`、`packages/durable` | [终章](../14-beyond/)，只讲不写 |
+| 可观测性与评测 | 用量、成本、回归评测 | `packages/telemetry`、`packages/evals` | [终章](../14-beyond/)，只讲不写 |
+| 崩溃恢复 | 进程死掉后从断点继续 | `packages/durable` | [终章](../14-beyond/)，只讲不写 |
 
 表中 `core/`、`modes/`、`docs/`、`examples/` 开头的路径都在 `packages/coding-agent/` 下，其中 `core/` 和 `modes/` 在它的 `src/` 里。
 
-地图上的问题是通用的，答案却只给一种：pi 这一派的设计，用 Go 简化重写。它是被实际产品验证过的一种设计，不是唯一的一种，教程也不拿它和别的设计比。最后四块（MCP、多 agent、可观测性与评测、崩溃恢复）只在终章讲做什么、什么时候需要，不写代码。
+地图上的问题是通用的，答案却只给一种：pi 这一派的设计，用 Go 简化重写。它是被实际产品验证过的一种设计，不是唯一的一种，教程也不拿它和别的设计比。终章的几块（外部工具接入、多 agent、RPC · SDK、可观测性与评测、崩溃恢复）只在终章讲做什么、什么时候需要，不写代码。
 
 ## pi 的仓库地图
 
