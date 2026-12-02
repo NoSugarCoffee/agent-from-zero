@@ -53,7 +53,7 @@ func run(interactive bool) error {
 	}
 	ctx := context.Background()
 
-	fmt.Println("== 先失败两次再成功 ==")
+	fmt.Println("== 限流后的重试 ==")
 	flaky := ai.NewFaux(
 		failure(`openai: HTTP 429: {"error":{"message":"Rate limit reached for requests"}}`),
 		failure(`openai: HTTP 503: {"error":{"message":"The engine is currently overloaded"}}`),
@@ -68,7 +68,7 @@ func run(interactive bool) error {
 	}
 	fmt.Printf("模型一共被请求了 %d 次。对话里的消息：\n", len(flaky.Calls()))
 	printTranscript(s.Messages())
-	fmt.Println("两条出错的回答留在对话和会话文件里；发请求时模型层跳过它们，模型看不到。")
+	fmt.Println("出错的回答留在对话里。再次请求模型时，模型层会跳过这些回答。")
 
 	fmt.Println()
 	fmt.Println("== 配额用完不重试 ==")
@@ -246,7 +246,7 @@ func runInteractive(dir string, work workEnv) error {
 			"会话等了 2 秒，重试了一次，才拿到这个回答。",
 		"重试的等待一次比一次长：2 秒、4 秒、8 秒，最多三次。等待的时候按 Ctrl+C，会马上停下，不再重试，" +
 			"屏幕上会写 [重试失败] retry cancelled，然后回到提示符。",
-		"出错的回答没有被删掉：它留在对话和会话文件里，只是发请求时被跳过，模型看不到它。",
+		"出错的回答留在对话里。再次请求模型时，模型层会跳过这些回答。",
 	}}
 	s, err := harness.CreateAgentSession(harness.SessionOptions{
 		Cwd:            dir,

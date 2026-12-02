@@ -145,7 +145,7 @@ func parseSkill(text, dirName, location, dir string) (skill Skill, warnings []st
 		warnings = append(warnings, fmt.Sprintf("name %q differs from the directory name %q", name, dirName))
 	}
 	description := fields["description"]
-	if description == "" {
+	if strings.TrimSpace(description) == "" {
 		// Without a description the model has nothing to choose the skill by.
 		return Skill{}, append(warnings, "description is required; skipped"), false
 	}
