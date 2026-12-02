@@ -43,6 +43,9 @@ func TestLoadPromptTemplates(t *testing.T) {
 	writeTemplate(t, cwd, "short.md", "Say hi.")
 	writeTemplate(t, cwd, "broken.md", "---\nnope\n---\nbody\n")
 	writeTemplate(t, cwd, "notes.txt", "not a template")
+	for _, filename := range []string{".md", "book review.md", "wide　space.md"} {
+		writeTemplate(t, cwd, filename, "Review.")
+	}
 
 	templates, diagnostics, err := harness.LoadPromptTemplates(cwd)
 	if err != nil {
@@ -57,7 +60,10 @@ func TestLoadPromptTemplates(t *testing.T) {
 		t.Errorf("templates are\n%#v\nwant\n%#v", templates, want)
 	}
 	wantDiagnostics := []harness.SkillDiagnostic{
+		{Path: ".afz/prompts/.md", Message: "template name must be nonempty and contain no whitespace; skipped"},
+		{Path: ".afz/prompts/book review.md", Message: "template name must be nonempty and contain no whitespace; skipped"},
 		{Path: ".afz/prompts/broken.md", Message: `frontmatter line 2: want "key: value", got "nope"; skipped`},
+		{Path: ".afz/prompts/wide　space.md", Message: "template name must be nonempty and contain no whitespace; skipped"},
 	}
 	if !reflect.DeepEqual(diagnostics, wantDiagnostics) {
 		t.Errorf("diagnostics are %#v, want %#v", diagnostics, wantDiagnostics)

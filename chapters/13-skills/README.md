@@ -416,13 +416,13 @@ var skillsDir = path.Join(".afz", "skills")
 
 ```go
 	description := fields["description"]
-	if description == "" {
+	if strings.TrimSpace(description) == "" {
 		// Without a description the model has nothing to choose the skill by.
 		return Skill{}, append(warnings, "description is required; skipped"), false
 	}
 ```
 
-没有描述，跳过，第一段的 `draft` 就是这样。在这之前，`name` 没写就用目录名；名字交给 `skillNameProblems` 检查：最长 64 个字符，只能是小写字母、数字和连字符，不以连字符开头或结尾，不含连续两个连字符；和目录名不同再加一条。这些都只是警告，`ok` 仍然是 true，试验 3 的 `My_Draft` 照样加载了。描述超过 1024 个字符也只警告。为什么名字有这些规矩？`skillNameProblems` 的注释说，它们让名字能放进 `/skill:名字`：第 5 步会看到，名字到第一个空白就结束了。
+描述至少要有一个非空白字符，否则跳过这个技能。第一段的 `draft` 就缺了描述。在这之前，`name` 没写就用目录名；名字交给 `skillNameProblems` 检查：最长 64 个字符，只能是小写字母、数字和连字符，不以连字符开头或结尾，不含连续两个连字符；和目录名不同再加一条。这些都只是警告，`ok` 仍然是 true，试验 3 的 `My_Draft` 照样加载了。描述超过 1024 个字符也只警告。为什么名字有这些规矩？`skillNameProblems` 的注释说，它们让名字能放进 `/skill:名字`：第 5 步会看到，名字到第一个空白就结束了。
 
 回到 `LoadSkills`，最后一关是重名：
 
@@ -487,7 +487,9 @@ type PromptTemplate struct {
 }
 ```
 
-`LoadPromptTemplates(cwd)` 读 `.afz/prompts/` 下直接的 `.md` 文件，不进子目录。文件名去掉 `.md` 就是名字。文件用第 5 步要讲的 `readWithin` 读：模板的正文会原样发给模型，所以解析完符号链接落在工作目录外面的，和技能一样跳过，留一条诊断。文件头用第 1 步的 `ParseFrontmatter` 解析，模板只看 `description`；没写的话，取正文第一个非空行，最多 60 个字符（rune，Go 里的一个 Unicode 字符）。文件头解析失败的跳过，留一条诊断。试验 3 的 `compact.md` 是在读文件之前就被拦下的：
+`LoadPromptTemplates(cwd)` 读 `.afz/prompts/` 下直接的 `.md` 文件，不进子目录。文件名去掉 `.md` 就是命令名。名字为空或含空白字符时，加载器会报告文件路径并跳过它。命令遇到空白就开始读参数。例如，把模板存成 `book-review.md`，就可以输入 `/book-review 第 3 章` 调用它。
+
+文件用第 5 步要讲的 `readWithin` 读：模板的正文会原样发给模型，所以解析完符号链接落在工作目录外面的，和技能一样跳过，留一条诊断。文件头用第 1 步的 `ParseFrontmatter` 解析，模板只看 `description`；没写的话，取正文第一个非空行，最多 60 个字符（rune，Go 里的一个 Unicode 字符）。文件头解析失败的跳过，留一条诊断。试验 3 的 `compact.md` 是在读文件之前就被拦下的：
 
 ```go
 		if slices.Contains(BuiltinCommands, name) {
@@ -795,7 +797,7 @@ harness: /skill:release-notes: .afz/skills/release-notes/SKILL.md: the file reso
 
 **pi 的文件头用 `yaml` 库解析。** [`frontmatter.ts`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/frontmatter.ts#L1) import 的是 `yaml` 的 `parse`，[两行 `---` 之间的内容整个交给它](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/frontmatter.ts#L36)，试验 4 那种折行的写法也认。没有第二个 `---` 时，它[当作没有文件头](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/utils/frontmatter.ts#L19)；我们报错。`SKILL.md` 解析失败时[给一条警告，不加载](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L296)，和我们一样。
 
-**字段和规则相同，只有一处不同。** 名字[最长 64，只能是小写字母、数字和连字符，不以连字符开头或结尾，不含连续的连字符](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L92)；描述[必须有，最长 1024](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L117)；名字没写就[用目录名](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L321)。代码里写着[有警告也照样加载，除非没有描述](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L329)，文档的说法是[多数不合规矩的字段只给警告，不会让启动失败](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/skills.md#L7)。不同的是名字和目录名不一样时：pi [既不要求一样，也不警告](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/skills.md#L83)，文档说别的实现可能要求一样，所以一样的名字更便于移植；我们给一条警告，试验 3 的第二条就是它。
+**技能名字与描述。** 名字[最长 64，只能是小写字母、数字和连字符，不以连字符开头或结尾，不含连续的连字符](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L92)；一般从目录发现的技能，[描述至少要有一个非空白字符](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L305)，[超过 1024 个字符会收到警告](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L117)；名字没写就[用目录名](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L321)。代码里写着[有警告也照样加载，除非没有描述](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L329)，文档的说法是[多数不合规矩的字段只给警告，不会让启动失败](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/skills.md#L7)。不同的是名字和目录名不一样时：pi [既不要求一样，也不警告](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/skills.md#L83)，文档说别的实现可能要求一样，所以一样的名字更便于移植；我们给一条警告，试验 3 的第二条就是它。
 
 **pi 有 `disable-model-invocation`。** 文件头里写 [`disable-model-invocation: true`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L341)，这个技能就[不进系统提示词](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/skills.ts#L359)，只能用 `/skill:名字` 调用。文档说它用于[只该通过命令使用的技能](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/skills.md#L53)。我们没有这个字段。
 
@@ -809,7 +811,7 @@ harness: /skill:release-notes: .afz/skills/release-notes/SKILL.md: the file reso
 
 **pi 选择了引号只在参数开头才算数，理由是词里的撇号要保持原样。** 源码注释写着[引号只在一个参数的开头才开始引用，所以词里的撇号保持字面](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/prompt-templates.ts#L47)，文档举的例子是 [`doesn't`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/prompt-templates.md#L49)。我们照 shell 的规矩，引号在词中间也算，`/review doesn't work` 里的 `'` 会开始一段引号，一直到结尾。没有闭合的引号，pi [把引号当普通字符，从那里重新解析](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/prompt-templates.ts#L63)；引号里 `\"` 是一个字面的引号。模板描述的缺省值同样取第一个非空行的前 60 个字符，[截断时 pi 在后面加 `...`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/prompt-templates.ts#L159)，我们不加。
 
-**模板占了内置命令的名字，pi 不给诊断。** pi 只对[和内置命令重名的扩展命令给警告](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L836)。交互模式的提交处理先逐个比较内置命令，然后才交给 `prompt`。比如 [`/compact` 带不带参数都先被拦下](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3522)，所以一个叫 `compact.md` 的模板在交互模式里运行不到。有的内置命令只拦完全相同的一行，比如 [`/tree`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3496)，`/tree 参数` 会交给 `prompt`，照常展开同名的模板。我们在加载时就跳过和内置命令重名的模板，说一声。模板之间重名，pi [先到的留下，记一条冲突](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/resource-loader.ts#L1200)；我们的模板只来自一个目录，文件名不会重复。
+**模板占了内置命令的名字，pi 不给诊断。** pi 只对[和内置命令重名的扩展命令给警告](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L836)。交互模式的提交处理先逐个比较内置命令，然后才交给 `prompt`。比如 [`/compact` 带不带参数都先被拦下](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3522)，所以一个叫 `compact.md` 的模板在交互模式里运行不到。有的内置命令只拦完全相同的一行，比如 [`/tree`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3496)，`/tree 参数` 会交给 `prompt`，照常展开同名的模板。pi [直接拿文件名去掉 `.md` 当模板名](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/prompt-templates.ts#L150)。本章的加载器会跳过三种名字并给出诊断：空名字、含空白字符的名字，以及内置命令名。模板之间重名，pi [先到的留下，记一条冲突](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/resource-loader.ts#L1200)；我们的模板只来自一个目录，文件名不会重复。
 
 **pi 有 `/reload`。** 文档说会话中途改了技能或模板，[运行 `/reload`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/skills.md#L89)。我们没有，旁白 2 说了要重启的情况。
 
@@ -822,7 +824,7 @@ harness: /skill:release-notes: .afz/skills/release-notes/SKILL.md: the file reso
 - `harness.ParseFrontmatter`：一行一个 `键: 值` 的文件头，不合格的行报错并带行号。
 - `harness.LoadSkills`：`.afz/skills/<目录>/SKILL.md`，按目录名排序；没有描述、文件头坏了、解析完落在工作目录外的跳过；名字不合规矩、描述太长只警告；重名时先到的留下。
 - 系统提示词里的 `<skills>` 段：每个技能的名字、描述和相对路径，按 XML 转义。
-- `harness.LoadPromptTemplates` 和 `ExpandTemplate`：`.afz/prompts/*.md`，`$1` 到 `$9`、`$@`、`$ARGUMENTS`，参数像 shell 一样切开；和内置命令重名的跳过。
+- `harness.LoadPromptTemplates` 和 `ExpandTemplate`：`.afz/prompts/*.md`，`$1` 到 `$9`、`$@`、`$ARGUMENTS`，参数像 shell 一样切开；名字为空、含空白字符或与内置命令重名的模板都会跳过。
 - `AgentSession.Expand`：`/skill:名字` 和 `/模板名` 的展开。`Prompt`、`Steer`、`FollowUp` 都先展开，`Steer` 和 `FollowUp` 因此会返回错误。
 - 交互模式的 `/skills`、`/prompts`，`afz` 在标准错误上打印加载时的诊断。
 

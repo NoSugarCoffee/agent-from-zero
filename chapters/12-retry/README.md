@@ -12,7 +12,7 @@ go run ./demo
 ```
 
 ```demo
-== 先失败两次再成功 ==
+== 限流后的重试 ==
 > 你好
 [出错] openai: HTTP 429: {"error":{"message":"Rate limit reached for requests"}}
 [事件] {"type":"auto_retry_start","attempt":1,"maxAttempts":3,"delayMs":2000,"errorMessage":"openai: HTTP 429: {\"error\":{\"message\":\"Rate limit reached for requests\"}}"}
@@ -27,7 +27,7 @@ go run ./demo
   2 assistant (error)
   3 assistant (error)
   4 assistant (stop)
-两条出错的回答留在对话和会话文件里；发请求时模型层跳过它们，模型看不到。
+出错的回答留在对话里。再次请求模型时，模型层会跳过这些回答。
 
 == 配额用完不重试 ==
 > 你好
@@ -64,7 +64,7 @@ hello.txt 的内容："第一行\n第二行\n"
 
 demo 用的是第 1 章的假模型，台词写死，每一段换一个新会话。`[出错]` 是一条以 `error` 结束的回答，`[截断]` 是一条以 `length` 结束的回答，`[事件]` 是会话自己发的事件，按 JSON 模式的格式印出来，和第 11 章一样。
 
-### 先失败两次再成功
+### 限流后的重试
 
 假模型前两次的回答都是失败：`openai: HTTP 429: …` 和 `openai: HTTP 503: …`。这就是第 2 章的客户端碰到非 2xx 状态码时写下的文字：`openai: HTTP`、状态码，再接上接口返回的正文。
 
@@ -119,19 +119,19 @@ demo 用的是第 1 章的假模型，台词写死，每一段换一个新会话
 第一段变成：
 
 ```
-== 先失败两次再成功 ==
+== 限流后的重试 ==
 > 你好
 [出错] openai: HTTP 429: {"error":{"message":"Rate limit reached for requests"}}
 模型一共被请求了 1 次。对话里的消息：
   1 user: 你好
   2 assistant (error)
-两条出错的回答留在对话和会话文件里；发请求时模型层跳过它们，模型看不到。
+出错的回答留在对话里。再次请求模型时，模型层会跳过这些回答。
 ```
 
-这就是第 11 章的样子：一次失败，运行结束，没有任何事件。最后那行说明是 demo 里写死的，这回其实只有一条。再把 0 改成 1：
+这次只请求了一次模型。429 回答留在对话里，运行结束，没有发出自动重试事件。再把 0 改成 1：
 
 ```
-== 先失败两次再成功 ==
+== 限流后的重试 ==
 > 你好
 [出错] openai: HTTP 429: {"error":{"message":"Rate limit reached for requests"}}
 [事件] {"type":"auto_retry_start","attempt":1,"maxAttempts":1,"delayMs":2000,"errorMessage":"openai: HTTP 429: {\"error\":{\"message\":\"Rate limit reached for requests\"}}"}
@@ -142,7 +142,7 @@ demo 用的是第 1 章的假模型，台词写死，每一段换一个新会话
   1 user: 你好
   2 assistant (error)
   3 assistant (error)
-两条出错的回答留在对话和会话文件里；发请求时模型层跳过它们，模型看不到。
+出错的回答留在对话里。再次请求模型时，模型层会跳过这些回答。
 ```
 
 重试了一次，又失败，次数用完。`auto_retry_end` 的 `success` 是 false，`finalError` 是最后一次的错误，503，不是第一次的 429。改回去。
@@ -520,7 +520,7 @@ func (a *Agent) Retry(ctx context.Context) error {
 
 试验 2 删掉的就是第一个条件。不删的好处是会话文件不用改。第 8 章的会话文件只往后追加，每条记录挂在上一条下面；失败的回答已经写进去了，重试的回答挂在它下面，路径是 用户、出错、出错、回答，一条连贯的线。重开文件，`BuildContext` 得到的还是这四条，发请求时同样跳过两条出错的。`TestAgentSessionRetriesWithBackoff` 最后就是这样检查的。
 
-![左边是 demo 第一段写进会话文件的五行，两条回答的 "stopReason":"error" 标成红色；右边是三次请求的 messages，和文件逐行对齐，每次都只带着 {"role":"user","content":"你好"}，出错的两条打了红叉写着跳过，铁头指着它们](diagram/file-and-requests.svg)
+![左边展示开启会话存盘后，第一段对话在文件里的五行，两条回答的 "stopReason":"error" 标成红色；右边是三次请求的 messages，和文件逐行对齐，每次都只带着 {"role":"user","content":"你好"}，出错的两条打了红叉写着跳过，铁头指着它们](diagram/file-and-requests.svg)
 
 ### 第 5 步：重试的设置和事件（`harness/retry.go`）
 

@@ -36,7 +36,7 @@ const (
 	steeredNotice  = "(已插话，这一轮结束后送到)"
 	heldNotice     = "(有插话还没送到，会和你的下一条消息一起发出)"
 	takenAsNo      = "(这一行当作了回答：不允许)"
-	tooShort       = "(对话还很短，没有可压缩的)"
+	noCutPoint     = "(保留最近的对话后，没有可供摘要的完整轮次)"
 	resultRunes    = 80 // how much of a tool result's first line is shown
 )
 
@@ -231,7 +231,7 @@ func RunInteractive(ctx context.Context, s *harness.AgentSession, opts Interacti
 			case result.compaction != nil && err == nil:
 				out.line(fmt.Sprintf("(已压缩：%d → %d tokens)", result.compaction.TokensBefore, result.compaction.TokensAfter))
 			case errors.Is(err, harness.ErrNothingToCompact):
-				out.line(tooShort)
+				out.line(noCutPoint)
 			case err != nil:
 				out.line("[出错] " + err.Error())
 			}

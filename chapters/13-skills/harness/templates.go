@@ -28,8 +28,8 @@ var promptsDir = path.Join(".afz", "prompts")
 const descriptionRunes = 60
 
 // LoadPromptTemplates finds <cwd>/.afz/prompts/*.md, sorted by name. A file that cannot be parsed,
-// or whose name is a built-in command, is skipped with a diagnostic. The error is for a
-// directory or file that cannot be read.
+// or whose name is empty, contains whitespace or matches a built-in command, is skipped with a
+// diagnostic. The error is for a directory or file that cannot be read.
 func LoadPromptTemplates(cwd string) ([]PromptTemplate, []SkillDiagnostic, error) {
 	entries, err := os.ReadDir(filepath.Join(cwd, filepath.FromSlash(promptsDir)))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -46,6 +46,10 @@ func LoadPromptTemplates(cwd string) ([]PromptTemplate, []SkillDiagnostic, error
 			continue
 		}
 		location := path.Join(promptsDir, entry.Name())
+		if name == "" || strings.ContainsFunc(name, unicode.IsSpace) {
+			diagnostics = append(diagnostics, SkillDiagnostic{Path: location, Message: "template name must be nonempty and contain no whitespace; skipped"})
+			continue
+		}
 		if slices.Contains(BuiltinCommands, name) {
 			diagnostics = append(diagnostics, SkillDiagnostic{Path: location, Message: fmt.Sprintf("/%s is a built-in command; skipped", name)})
 			continue

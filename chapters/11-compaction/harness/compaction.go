@@ -20,8 +20,8 @@ type CompactionSettings struct {
 // DefaultCompactionSettings are pi's defaults.
 var DefaultCompactionSettings = CompactionSettings{ContextWindow: 128000, ReserveTokens: 16384, KeepRecentTokens: 20000}
 
-// ErrNothingToCompact is returned by Compact when the whole conversation fits in the part kept verbatim.
-var ErrNothingToCompact = errors.New("nothing to compact: the conversation is shorter than the part kept verbatim")
+// ErrNothingToCompact is returned by Compact when no turn boundary leaves enough recent context and an earlier turn to summarize.
+var ErrNothingToCompact = errors.New("nothing to compact: no earlier turn to summarize while keeping the required recent context")
 
 // ErrCompactionNotSmaller is returned by Compact when the summary would not make the context smaller.
 var ErrCompactionNotSmaller = errors.New("compaction would not shrink the conversation: the summary is longer than what it replaces")

@@ -126,11 +126,11 @@ Compact：458 → 415 tokens。会话文件新增的一行：
 再改成 200：
 
 ```
-nothing to compact: the conversation is shorter than the part kept verbatim
+nothing to compact: no earlier turn to summarize while keeping the required recent context
 exit status 1
 ```
 
-这 10 条消息按字符数估一共 237 个 token，要留 200，只能切在第一条用户消息上，那就什么都没摘要，`Compact` 返回 `ErrNothingToCompact`，demo 把它当错误退出了。`exit status 1` 是 `go run` 打印的退出码。默认值是 20000：留下最近两万个 token 的原文，再往前的才写进摘要。改回去。
+这 10 条消息按字符数估一共 237 个 token，要留 200，只有从第一条用户消息开始保留才够 200 个 token，这样就没有更早的一轮可以写进摘要，`Compact` 返回 `ErrNothingToCompact`，demo 把它当错误退出了。`exit status 1` 是 `go run` 打印的退出码。默认值是 20000：留下最近两万个 token 的原文，再往前的才写进摘要。改回去。
 
 ### 试验 2：切在工具结果上
 
@@ -808,7 +808,7 @@ func (CompactionEndEvent) Type() string { return "compaction_end" }
 				start(compact(s, strings.TrimSpace(strings.TrimPrefix(command, compactCommand))))
 ```
 
-它像一次运行那样启动：期间敲的行当插话，Ctrl+C 取消它的 `ctx`。结束时，成功印 `(已压缩：A → B tokens)`，`ErrNothingToCompact` 印 `(对话还很短，没有可压缩的)`，别的错误印 `[出错]`，`ErrCompactionNotSmaller` 也在其中，就是试验 7 里那行。运行中输入 `/compact`，印第 8 章的 `(运行中不能用这条命令)`。显示事件的 `switch` 多两支：
+它像一次运行那样启动：期间敲的行当插话，Ctrl+C 取消它的 `ctx`。结束时，成功印 `(已压缩：A → B tokens)`，`ErrNothingToCompact` 印 `(保留最近的对话后，没有可供摘要的完整轮次)`，别的错误印 `[出错]`，`ErrCompactionNotSmaller` 也在其中，就是试验 7 里那行。运行中输入 `/compact`，印第 8 章的 `(运行中不能用这条命令)`。显示事件的 `switch` 多两支：
 
 ```go
 	case harness.CompactionEndEvent:
