@@ -531,6 +531,10 @@ message_end 时文件有 5 行
 	if err != nil {
 		return err
 	}
+	// Held so a run started from another goroutine cannot save its first message between the
+	// two steps below, which would put it in the transcript of one path and under the leaf of the other.
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	// The transcript first: SetMessages refuses while a run is active, and the
 	// leaf must then stay where that run appends.
 	if err := s.agent.SetMessages(messages); err != nil {
@@ -539,7 +543,7 @@ message_end 时文件有 5 行
 	s.session.setLeaf(entryID)
 ```
 
-`contextAt` 做第 6 步的检查，拿到分支以后的那段对话。`agent/agent.go` 里的 `SetMessages` 把 `Agent` 记着的对话整个换掉，运行中调用返回 `ErrBusy`。注释说了顺序：先换对话，换成了才挪叶子；要是正好有运行在跑，`SetMessages` 拒绝，叶子留在原处，那次运行的消息照样往原来的叶子下面存。
+`contextAt` 做第 6 步的检查，拿到分支以后的那段对话。`agent/agent.go` 里的 `SetMessages` 把 `Agent` 记着的对话整个换掉，运行中调用返回 `ErrBusy`。注释说了顺序：先换对话，换成了才挪叶子；要是正好有运行在跑，`SetMessages` 拒绝，叶子留在原处，那次运行的消息照样往原来的叶子下面存。两步都拿着 `saveMu`，就是 `save` 存每条消息时拿的那把锁。不拿的话，另一个 goroutine 上的 `Prompt` 可能正好在两步之间开始：对话已经换成了分支，第一条消息却按旧叶子存进了文件，叶子再挪走，内存里的对话和文件里的路径就成了两条。拿着锁，这条消息要等叶子挪好才存，挂在分支下面，和对话一致。
 
 ### 第 8 步：`/tree` 和 `/branch`（`modes/interactive.go`）
 

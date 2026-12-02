@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -541,6 +542,56 @@ func TestAgentSessionRunBashWhileRunning(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "ran")); !os.IsNotExist(err) {
 		t.Errorf("Stat(ran) returned %v, want the command not to have run", err)
+	}
+}
+
+// Branch racing RunBash must leave the transcript on the path the session leaf points to;
+// otherwise the command shows in one conversation and is saved under another.
+func TestAgentSessionBranchDuringRunBashKeepsTranscriptAndLeafTogether(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a 1000-round race probe; run without -short to include it")
+	}
+	// No call lets the test stop RunBash between its two appends, so the rounds make landing
+	// there likely instead; before the fix this failed on every run in chapters 09 and 10.
+	for range 1000 {
+		faux := ai.NewFaux(answer("第一答"), answer("第二答"))
+		s := newSession(t, t.TempDir(), faux)
+		for _, text := range []string{"第一问", "第二问"} {
+			if err := s.Prompt(context.Background(), text); err != nil {
+				t.Fatalf("Prompt(%s) returned %v", text, err)
+			}
+		}
+
+		ranBash := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// Branch as soon as the command is in the transcript, which is the moment RunBash
+			// is about to record it in the session too.
+			for len(s.Messages()) == 4 {
+				select {
+				case <-ranBash:
+					// RunBash returned without adding the command; the check after Wait reports it.
+					return
+				default:
+					runtime.Gosched()
+				}
+			}
+			if err := s.Branch("2"); err != nil {
+				t.Errorf("Branch(2) returned %v", err)
+			}
+		}()
+		_, err := s.RunBash(context.Background(), "true")
+		close(ranBash)
+		wg.Wait()
+		if err != nil {
+			t.Fatalf("RunBash returned %v", err)
+		}
+
+		if got, want := s.Messages(), s.SessionManager().BuildContext(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("the transcript\n%#v\ndiffers from the path to leaf %s\n%#v", got, s.SessionManager().LeafID(), want)
+		}
 	}
 }
 
