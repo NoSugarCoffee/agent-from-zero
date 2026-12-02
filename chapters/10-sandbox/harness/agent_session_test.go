@@ -544,6 +544,41 @@ func TestAgentSessionRunBashWhileRunning(t *testing.T) {
 	}
 }
 
+// Branch racing RunBash must leave the transcript on the path the session leaf points to;
+// otherwise the command shows in one conversation and is saved under another.
+func TestAgentSessionBranchDuringRunBashKeepsTranscriptAndLeafTogether(t *testing.T) {
+	for range 300 {
+		faux := ai.NewFaux(answer("第一答"), answer("第二答"))
+		s := newSession(t, t.TempDir(), faux)
+		for _, text := range []string{"第一问", "第二问"} {
+			if err := s.Prompt(context.Background(), text); err != nil {
+				t.Fatalf("Prompt(%s) returned %v", text, err)
+			}
+		}
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// Branch as soon as the command is in the transcript, which is the moment RunBash
+			// is about to record it in the session too.
+			for len(s.Messages()) == 4 {
+			}
+			if err := s.Branch("2"); err != nil {
+				t.Errorf("Branch(2) returned %v", err)
+			}
+		}()
+		if _, err := s.RunBash(context.Background(), "true"); err != nil {
+			t.Fatalf("RunBash returned %v", err)
+		}
+		wg.Wait()
+
+		if got, want := s.Messages(), s.SessionManager().BuildContext(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("the transcript\n%#v\ndiffers from the path to leaf %s\n%#v", got, s.SessionManager().LeafID(), want)
+		}
+	}
+}
+
 // fakeEnv is an ExecutionEnv that touches nothing on this machine: it reports cwd as its
 // working directory and records the commands it is asked to run.
 type fakeEnv struct {
