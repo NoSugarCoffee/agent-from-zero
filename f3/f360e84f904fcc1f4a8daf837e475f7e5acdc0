@@ -1,0 +1,87 @@
+chapters/11-compaction/schema/schema_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 84-102
+chapters/12-retry/tools/read_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 32-34
+chapters/12-retry/tools/edit_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 56,62-63,65
+chapters/04-agent-loop/schema/schema_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 84-102
+chapters/12-retry/schema/schema_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 84-102
+chapters/08-sessions/tools/edit_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 55,61-62,64
+chapters/06-harness/schema/schema_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 84-102
+chapters/10-sandbox/tools/edit_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 56,62-63,65
+chapters/09-extensions/schema/schema_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 84-102
+chapters/13-skills/tools/write_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 54
+chapters/06-harness/tools/write_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 52
+chapters/07-modes/tools/write_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 52
+chapters/03-tools/schema/schema_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 84-102
+chapters/06-harness/tools/edit_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 55,61-62,64
+chapters/07-modes/tools/edit_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 55,61-62,64
+chapters/11-compaction/tools/edit_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 56,62-63,65
+chapters/13-skills/schema/schema_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 84-102
+chapters/07-modes/schema/schema_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 84-102
+chapters/06-harness/tools/read_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 32-34
+chapters/09-extensions/tools/read_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 32-34
+chapters/10-sandbox/tools/read_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 32-34
+chapters/11-compaction/tools/write_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 54
+chapters/07-modes/tools/read_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 32-34
+chapters/08-sessions/schema/schema_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 84-102
+chapters/09-extensions/tools/write_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 52
+chapters/05-agent/schema/schema_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 84-102
+chapters/12-retry/tools/write_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 54
+chapters/10-sandbox/tools/write_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 54
+chapters/13-skills/tools/edit_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 56,62-63,65
+chapters/13-skills/tools/read_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 32-34
+chapters/08-sessions/tools/write_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 52
+chapters/09-extensions/tools/edit_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 55,61-62,64
+chapters/08-sessions/tools/read_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 32-34
+chapters/11-compaction/tools/read_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 32-34
+chapters/10-sandbox/schema/schema_test.go
+  s_864bfb2e1128ac::t_387cb178c01bb4 84-102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "f3f360e84f904fcc1f4a8daf837e475f7e5acdc0",
+  "prompts": {},
+  "sessions": {
+    "s_864bfb2e1128ac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2360d-161a-74a1-adec-43541fb4e299",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
