@@ -83,11 +83,12 @@ func writeSkill(t *testing.T, cwd, dir, content string) {
 
 func TestLoadSkillsRules(t *testing.T) {
 	cwd := t.TempDir()
-	writeSkill(t, cwd, "zeta", "---\ndescription: Last by name.\n---\nZ\n")
+	writeSkill(t, cwd, "zeta", "---\ndescription: \" Last by name. \"\n---\nZ\n")
 	writeSkill(t, cwd, "alpha", "---\nname: alpha\ndescription: First by name.\n---\nA\n")
 	writeSkill(t, cwd, "renamed", "---\nname: other\ndescription: Name differs from the directory.\n---\n")
 	writeSkill(t, cwd, "Bad_Name", "---\ndescription: Invalid name.\n---\n")
 	writeSkill(t, cwd, "no-description", "---\nname: no-description\n---\nbody\n")
+	writeSkill(t, cwd, "blank", "---\ndescription: \" 　\"\n---\nbody\n")
 	writeSkill(t, cwd, "broken", "---\nnot a field\n---\n")
 	writeSkill(t, cwd, "long", "---\ndescription: "+strings.Repeat("x", 1025)+"\n---\n")
 	// Sorted after "alpha", so it is the duplicate that is dropped.
@@ -105,7 +106,7 @@ func TestLoadSkillsRules(t *testing.T) {
 		{Name: "alpha", Description: "First by name.", Location: ".afz/skills/alpha/SKILL.md", Dir: ".afz/skills/alpha"},
 		{Name: "long", Description: strings.Repeat("x", 1025), Location: ".afz/skills/long/SKILL.md", Dir: ".afz/skills/long"},
 		{Name: "other", Description: "Name differs from the directory.", Location: ".afz/skills/renamed/SKILL.md", Dir: ".afz/skills/renamed"},
-		{Name: "zeta", Description: "Last by name.", Location: ".afz/skills/zeta/SKILL.md", Dir: ".afz/skills/zeta"},
+		{Name: "zeta", Description: " Last by name. ", Location: ".afz/skills/zeta/SKILL.md", Dir: ".afz/skills/zeta"},
 	}
 	if !reflect.DeepEqual(skills, want) {
 		t.Errorf("skills are\n%#v\nwant\n%#v", skills, want)
@@ -114,6 +115,7 @@ func TestLoadSkillsRules(t *testing.T) {
 		{Path: ".afz/skills/Bad_Name/SKILL.md", Message: "name must be lowercase letters, digits and hyphens"},
 		{Path: ".afz/skills/beta/SKILL.md", Message: `name "alpha" differs from the directory name "beta"`},
 		{Path: ".afz/skills/beta/SKILL.md", Message: `name "alpha" is already used by .afz/skills/alpha/SKILL.md; skipped`},
+		{Path: ".afz/skills/blank/SKILL.md", Message: "description is required; skipped"},
 		{Path: ".afz/skills/broken/SKILL.md", Message: `frontmatter line 2: want "key: value", got "not a field"; skipped`},
 		{Path: ".afz/skills/long/SKILL.md", Message: "description is longer than 1024 characters (1025)"},
 		{Path: ".afz/skills/no-description/SKILL.md", Message: "description is required; skipped"},

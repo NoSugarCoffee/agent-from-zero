@@ -940,14 +940,14 @@ func TestInteractiveCompactCommand(t *testing.T) {
 	}
 }
 
-func TestInteractiveCompactTooShort(t *testing.T) {
+func TestInteractiveCompactWithoutEarlierTurn(t *testing.T) {
 	faux := ai.NewFaux(text("第一答"))
 	r := startInteractive(t, context.Background(), compactingSession(t, faux.Stream, keepLastTurn))
 
 	r.write("第一问\n")
 	at := r.waitOutput("> ", r.waitOutput("第一答\n", 0))
 	r.write("/compact\n")
-	r.waitOutput("(对话还很短，没有可压缩的)\n> ", at)
+	r.waitOutput("(保留最近的对话后，没有可供摘要的完整轮次)\n> ", at)
 	r.closeInput()
 	r.waitNil()
 	if n := len(faux.Calls()); n != 1 {
