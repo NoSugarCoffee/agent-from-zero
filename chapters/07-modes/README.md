@@ -138,7 +138,7 @@ go run ./demo -i
 
 ## 动手试七次
 
-下面的试验，每个都写明改哪个文件。每做完一个，用 `git checkout` 把改过的文件改回原样，再做下一个。
+下面的试验，每个都写明改哪个文件。每做完一个，在本章目录用 `git restore -- 文件路径` 撤销本次练习的改动，再做下一个。
 
 ### 试验 1：删掉一个 `MarshalJSON`
 
@@ -359,15 +359,19 @@ exit status 1
 
 ```diff
  	}
++	var cue sync.Once
 +	s.Subscribe(func(e agent.AgentEvent) {
 +		if e.Type() == "agent_end" {
-+			time.Sleep(5 * time.Second)
++			cue.Do(func() {
++				fmt.Println("现在输入第二句")
++				time.Sleep(5 * time.Second)
++			})
 +		}
 +	})
  	interrupts := make(chan os.Signal, 1)
 ```
 
-这个监听器比 `RunInteractive` 的监听器登记得早，每次运行的 `agent_end` 都先在它这里停 5 秒。再把交互模式里处理这种情况的两行注释掉，`modes/interactive.go`：
+这个监听器比 `RunInteractive` 的监听器登记得早，第一次收到 `agent_end` 时，它先打印提示，再停 5 秒。再把交互模式里处理这种情况的两行注释掉，`modes/interactive.go`：
 
 ```diff
  			if err == nil && !endedBadly(s.Messages()) && queued {
@@ -378,12 +382,13 @@ exit status 1
  			}
 ```
 
-运行 `go run ./demo -i`，输入 `你好`，等它把话说完。说完以后 `> ` 不会马上出来，这 5 秒里运行还没结束。就在这时输入 `第二句` 回车，然后等 `> ` 出来，再输入 `第三句` 回车：
+运行 `go run ./demo -i`，输入 `你好`，看到 `现在输入第二句` 后，在 5 秒内输入 `第二句` 并回车，然后等 `> ` 出来，再输入 `第三句` 回车：
 
 ```
 == 交互模式（假模型）==
 > 你好
 你好！我是离线的演示模型，回答都是写好的，每一小段之间会停一会儿，好让你来得及动手。趁我还在说，输入一行再回车，试试插话：它会在这一轮结束后送到。也可以按 Ctrl+C 打断我，打断之后还能接着聊。
+现在输入第二句
 第二句
 (已插话，这一轮结束后送到)
 (有插话还没送到，会和你的下一条消息一起发出)
@@ -398,12 +403,13 @@ exit status 1
 
 ![标着 agent_end 的卷帘门刚拉下来，铁头刚把写着「第二句」的纸条放进门外标着 Steer 的托盘，嘴张成小圆圈，指着关上的门：里面没人会再来取](illustration/04-a-moment-too-late.png)
 
-把 `modes/interactive.go` 改回去（`git checkout modes/interactive.go`），监听器留着，再来一遍。这次只输入 `你好` 和 `第二句`：
+把 `modes/interactive.go` 改回去（`git checkout modes/interactive.go`），监听器留着，再来一遍。这次输入 `你好`，看到同一条提示再输入 `第二句`：
 
 ```
 == 交互模式（假模型）==
 > 你好
 你好！我是离线的演示模型，回答都是写好的，每一小段之间会停一会儿，好让你来得及动手。趁我还在说，输入一行再回车，试试插话：它会在这一轮结束后送到。也可以按 Ctrl+C 打断我，打断之后还能接着聊。
+现在输入第二句
 第二句
 (已插话，这一轮结束后送到)
 [工具] read {"path":"hello.sh"}

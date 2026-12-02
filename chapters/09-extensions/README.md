@@ -74,7 +74,7 @@ demo 在一个临时目录里放了 `hello.sh`，用假模型跑了四段，每�
 
 ## 动手试六次
 
-试验 1 改 `harness/agent_session.go`，试验 2 到 5 改 `demo/main.go`，改完运行 `go run ./demo`；试验 6 不改代码。每做完一个，就用 `git checkout` 把改过的文件改回原样，再做下一个。
+试验 1 改 `harness/agent_session.go`，试验 2 到 5 改 `demo/main.go`，改完运行 `go run ./demo`；试验 6 不改代码。每做完一个，就在本章目录用 `git restore -- 文件路径` 撤销本次练习的改动，再做下一个。
 
 ### 试验 1：拿掉 `ConvertToLLM`
 
