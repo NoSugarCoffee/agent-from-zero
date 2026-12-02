@@ -1,0 +1,22 @@
+chapters/03-tools/README.md
+  s_864bfb2e1128ac::t_45be957facf909 347-351
+  s_864bfb2e1128ac::t_39c1e63149e66d 260
+chapters/06-harness/README.md
+  s_864bfb2e1128ac::t_ee398331539aee 230,703,1107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "1416c3aa979b8253faa2dfa1d457eaff33e5731a",
+  "prompts": {},
+  "sessions": {
+    "s_864bfb2e1128ac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2360d-161a-74a1-adec-43541fb4e299",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
