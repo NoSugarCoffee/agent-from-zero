@@ -551,6 +551,9 @@ func TestAgentSessionRunBashWhileRunning(t *testing.T) {
 // Branch racing RunBash must leave the transcript on the path the session leaf points to;
 // otherwise the command shows in one conversation and is saved under another.
 func TestAgentSessionBranchDuringRunBashKeepsTranscriptAndLeafTogether(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a 1000-round race probe; run without -short to include it")
+	}
 	// No call lets the test stop RunBash between its two appends, so the rounds make landing
 	// there likely instead; before the fix this failed on every run in chapters 09 and 10.
 	for range 1000 {
