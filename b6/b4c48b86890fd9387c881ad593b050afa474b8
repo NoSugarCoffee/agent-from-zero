@@ -1,0 +1,41 @@
+chapters/09-extensions/harness/session_files_test.go
+  s_864bfb2e1128ac::t_7ee84ce145161e 12-27
+chapters/08-sessions/harness/session_files_test.go
+  s_864bfb2e1128ac::t_7ee84ce145161e 12-27
+chapters/09-extensions/cmd/afz/main_test.go
+  s_864bfb2e1128ac::t_7ee84ce145161e 216-249
+chapters/11-compaction/cmd/afz/main_test.go
+  s_864bfb2e1128ac::t_7ee84ce145161e 218-251
+chapters/10-sandbox/harness/session_files_test.go
+  s_864bfb2e1128ac::t_7ee84ce145161e 12-27
+chapters/11-compaction/harness/session_files_test.go
+  s_864bfb2e1128ac::t_7ee84ce145161e 12-27
+chapters/12-retry/cmd/afz/main_test.go
+  s_864bfb2e1128ac::t_7ee84ce145161e 221-254
+chapters/12-retry/harness/session_files_test.go
+  s_864bfb2e1128ac::t_7ee84ce145161e 12-27
+chapters/13-skills/cmd/afz/main_test.go
+  s_864bfb2e1128ac::t_7ee84ce145161e 221-254
+chapters/13-skills/harness/session_files_test.go
+  s_864bfb2e1128ac::t_7ee84ce145161e 12-27
+chapters/08-sessions/cmd/afz/main_test.go
+  s_864bfb2e1128ac::t_7ee84ce145161e 216-249
+chapters/10-sandbox/cmd/afz/main_test.go
+  s_864bfb2e1128ac::t_7ee84ce145161e 217-250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "b6b4c48b86890fd9387c881ad593b050afa474b8",
+  "prompts": {},
+  "sessions": {
+    "s_864bfb2e1128ac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2360d-161a-74a1-adec-43541fb4e299",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
