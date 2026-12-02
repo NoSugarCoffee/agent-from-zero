@@ -29,6 +29,9 @@ func TestRead(t *testing.T) {
 		return agent.RunToolCall(context.Background(), read, ai.ToolCall{ID: "c", Name: "read", Arguments: []byte(args)})
 	}
 
+	if got := run(`{"path":"a.txt","offset":2}`); !got.IsError || got.Text != "Offset 2 is beyond end of file (1 line total)" {
+		t.Fatalf("past single line: %+v", got)
+	}
 	if got := run(`{"path":"a.txt"}`); got.IsError || got.Text != "hello\n" {
 		t.Fatalf("relative path: %+v", got)
 	}

@@ -81,3 +81,22 @@ func TestValidateRejectsBrokenSchema(t *testing.T) {
 		t.Fatalf("a broken schema is the tool author's bug, not a violation: %v", err)
 	}
 }
+
+func TestValidateNumericEnumKeepsPrecision(t *testing.T) {
+	for _, tc := range []struct {
+		member, input string
+		allowed       bool
+	}{
+		{"1", "1.0000000000000001", false},
+		{"9007199254740992", "9007199254740993", false},
+		{"-0", "0e-6", true},
+		{"-12.30", "-123e-1", true},
+		{"1e9223372036854775809", "10E9223372036854775808", true},
+		{`{"items":[9007199254740993]}`, `{"items":[9007199254740992]}`, false},
+	} {
+		err := Validate(json.RawMessage(`{"enum":[`+tc.member+`]}`), json.RawMessage(tc.input))
+		if (err == nil) != tc.allowed {
+			t.Errorf("enum [%s], input %s: got %v, want allowed=%v", tc.member, tc.input, err, tc.allowed)
+		}
+	}
+}
