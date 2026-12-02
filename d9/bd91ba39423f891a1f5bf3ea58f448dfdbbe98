@@ -1,0 +1,43 @@
+chapters/12-retry/README.md
+  s_864bfb2e1128ac::t_fff0703640c3ac 15,30,122,128,131,134,145,523
+chapters/11-compaction/harness/compaction.go
+  s_864bfb2e1128ac::t_fff0703640c3ac 23-24
+chapters/12-retry/modes/interactive.go
+  s_864bfb2e1128ac::t_d25c1302d12d15 39,237
+chapters/13-skills/harness/skills.go
+  s_864bfb2e1128ac::t_fff0703640c3ac 148
+chapters/13-skills/harness/compaction.go
+  s_864bfb2e1128ac::t_fff0703640c3ac 23-24
+chapters/13-skills/modes/interactive.go
+  s_864bfb2e1128ac::t_d25c1302d12d15 41,254
+chapters/13-skills/README.md
+  s_864bfb2e1128ac::t_d25c1302d12d15 490-492
+  s_864bfb2e1128ac::t_fff0703640c3ac 419,425,800,814,827
+chapters/13-skills/harness/templates.go
+  s_864bfb2e1128ac::t_d25c1302d12d15 31-32
+  s_864bfb2e1128ac::t_fff0703640c3ac 49-52
+chapters/11-compaction/modes/interactive.go
+  s_864bfb2e1128ac::t_d25c1302d12d15 39,234
+chapters/12-retry/demo/main.go
+  s_864bfb2e1128ac::t_fff0703640c3ac 56,71,249
+chapters/12-retry/harness/compaction.go
+  s_864bfb2e1128ac::t_fff0703640c3ac 23-24
+chapters/11-compaction/README.md
+  s_864bfb2e1128ac::t_fff0703640c3ac 129,133,811
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "d9bd91ba39423f891a1f5bf3ea58f448dfdbbe98",
+  "prompts": {},
+  "sessions": {
+    "s_864bfb2e1128ac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2360d-161a-74a1-adec-43541fb4e299",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
