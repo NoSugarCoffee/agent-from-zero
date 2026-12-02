@@ -187,6 +187,10 @@ func (s *AgentSession) Branch(entryID string) error {
 	if err != nil {
 		return err
 	}
+	// Held so a run started from another goroutine cannot save its first message between the
+	// two steps below, which would put it in the transcript of one path and under the leaf of the other.
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	// The transcript first: SetMessages refuses while a run is active, and the
 	// leaf must then stay where that run appends.
 	if err := s.agent.SetMessages(messages); err != nil {
