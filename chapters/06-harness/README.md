@@ -219,7 +219,7 @@ Project-specific instructions and guidelines:
 [工具] read {"path":"hello.sh"}
 [结果] echo hello…
 [工具] edit {"path":"hello.sh","oldText":"hello","newText":"你好"}
-[出错] Found 2 occurrences of the text in hello.sh. The text must be unique. Provide more context to make it unique.
+[出错] Found multiple matches for the text in hello.sh. The text must be unique. Provide more context to make it unique.
 [工具] bash {"command":"sh hello.sh"}
 [结果] hello…
 [回答] 改好了，运行输出是：你好
@@ -654,7 +654,11 @@ type readArgs struct {
 			if err := os.WriteFile(path, []byte(args.Content), 0o644); err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("Successfully wrote %d bytes to %s", len(args.Content), args.Path), nil
+			unit := "bytes"
+			if len(args.Content) == 1 {
+				unit = "byte"
+			}
+			return fmt.Sprintf("Successfully wrote %d %s to %s", len(args.Content), unit, args.Path), nil
 ```
 
 `lockFile` 那一行等一下和 `edit` 一起讲。上级目录不存在就先建出来（`os.MkdirAll`），文件已经在就整个盖掉，最后交回一句话，说写了多少字节、写到了哪儿。`0o755` 和 `0o644` 是八进制写的权限位，建目录、建新文件时用。
@@ -673,7 +677,7 @@ type readArgs struct {
 ```
 == 改一个文件，再运行它 ==
 [工具] read {"path":"hello.sh","offset":2}
-[出错] Offset 2 is beyond end of file (1 lines total)
+[出错] Offset 2 is beyond end of file (1 line total)
 [工具] write {"path":"hello.sh","content":"echo 你好\n"}
 [结果] Successfully wrote 12 bytes to hello.sh
 [工具] bash {"command":"sh hello.sh"}
@@ -684,28 +688,29 @@ hello.sh 现在是：echo 你好
 
 `read` 的错误信息告诉模型文件一共只有 1 行。`write` 写了 12 个字节：`echo` 加一个空格是 5 个，两个汉字 6 个，换行 1 个。结果和用 `edit` 一样，文件成了 `echo 你好`，可模型得把整个文件的内容重新说一遍。文件只有一行时看不出差别，换成一千行的文件，改一个词就要重写一千行，又慢又容易抄错。所以 `<rules>` 里那一条让模型只改几处时用 `edit`，建新文件或者整个重写才用 `write`。改回去（`git checkout demo/main.go`）。
 
-**`edit`**（`tools/edit.go`）的参数是 `path`、`oldText`、`newText`，核心是数一数 `oldText` 出现了几次：
+**`edit`**（`tools/edit.go`）的参数是 `path`、`oldText`、`newText`，先找 `oldText` 的第一处，再检查它是否唯一：
 
 ```go
-			// Replacing only an unambiguous match keeps the model from editing a place it did not mean.
-			switch n := strings.Count(content, args.OldText); {
-			case n == 0:
+			first := strings.Index(content, args.OldText)
+			if first < 0 {
 				return "", fmt.Errorf("Could not find the exact text in %s. The old text must match exactly, including whitespace and newlines.", args.Path)
-			case n > 1:
-				return "", fmt.Errorf("Found %d occurrences of the text in %s. The text must be unique. Provide more context to make it unique.", n, args.Path)
+			}
+			if strings.Contains(content[first+1:], args.OldText) {
+				return "", fmt.Errorf("Found multiple matches for the text in %s. The text must be unique. Provide more context to make it unique.", args.Path)
 			}
 ```
 
-0 次和多于 1 次都是错，各有各的说法。0 次多半是模型记错了原文，差一个空格、一层缩进都对不上，错误信息提醒它空白和换行也要一模一样。多于 1 次就是试验 3。恰好 1 次才往下走：
+找到第一处后，从它的起点往后移一个字节继续找，这样连重叠的匹配也能发现。比如 `banana` 里的 `ana` 分别从第 2 个和第 4 个字节开始。0 次多半是模型记错了原文，差一个空格、一层缩进都对不上，错误信息提醒它空白和换行也要一模一样。多于 1 次就是试验 3。恰好 1 次才往下走：
 
 ```go
-			if err := os.WriteFile(path, []byte(strings.Replace(content, args.OldText, args.NewText, 1)), 0o644); err != nil {
+			updated := content[:first] + args.NewText + content[first+len(args.OldText):]
+			if err := os.WriteFile(path, []byte(updated), 0o644); err != nil {
 				return "", err
 			}
 			return fmt.Sprintf("Successfully replaced text in %s.", args.Path), nil
 ```
 
-`strings.Replace` 最后那个 1 是「只换一处」。成功时只回一句换好了，不把改完的文件贴回去，模型要看可以再 `read`。这段代码上面还有两道检查没有贴：`oldText` 是空的，报错，因为 `strings.Count` 会把空串数成每个字符前面都有一处，末尾还有一处；`newText` 和 `oldText` 一样，也报错，免得模型以为自己改了什么。
+写回时，把匹配位置之前的内容、`newText` 和匹配位置之后的内容拼起来。成功时只回一句换好了，不把改完的文件贴回去，模型要看可以再 `read`。这段代码上面还有两道检查没有贴：`oldText` 是空的，报错，因为它没有指明要替换哪段文字；`newText` 和 `oldText` 一样，也报错，免得模型以为自己改了什么。
 
 还剩一件事：一条消息里改同一个文件两处。`edit` 先把整个文件读进来，换掉一处，再整个写回去。第 4 章的循环把一条消息里的几个工具调用同时跑，模型在一条消息里发两个 `edit` 改同一个文件，两个都读到旧内容，各换各的一处，后写回去的那个把先写的盖掉。两个都回 `Successfully replaced text`，模型以为两处都改好了，磁盘上只有一处。所以 `edit` 从读到写回一直拿着这个文件的锁，`write` 写的时候也拿着：
 

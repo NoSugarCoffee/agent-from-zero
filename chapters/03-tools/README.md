@@ -252,12 +252,12 @@ type node struct {
 	Type       string                     `json:"type"`
 	Properties map[string]json.RawMessage `json:"properties"`
 	Required   []string                   `json:"required"`
-	Enum       []any                      `json:"enum"`
+	Enum       enumValues                 `json:"enum"`
 	Items      json.RawMessage            `json:"items"`
 }
 ```
 
-字段后面反引号里的 `json:"type"` 是标签（tag），告诉 Go 解析 JSON 时这个字段对应哪个键。没有对应字段的键，解析时直接丢掉，「只认五个」就是这么来的。`Properties` 和 `Items` 里装的还是 JSON Schema，先原样留着，用到时再解析。
+字段后面反引号里的 `json:"type"` 是标签（tag），告诉 Go 解析 JSON 时这个字段对应哪个键。没有对应字段的键，解析时直接丢掉，「只认五个」就是这么来的。`Properties` 和 `Items` 里装的还是 JSON Schema，先原样留着，用到时再解析。`enumValues` 的 `UnmarshalJSON` 调用 `decodeNumbers`，把枚举里的数字保留成 `json.Number`。
 
 入口：
 
@@ -266,15 +266,15 @@ func Validate(schema, value json.RawMessage) error {
 	if !json.Valid(value) {
 		return &Error{Path: "$", Message: "arguments are not valid JSON"}
 	}
-	decoded, err := decodeNumbers(value)
-	if err != nil {
+	var decoded any
+	if err := decodeNumbers(value, &decoded); err != nil {
 		return err
 	}
 	return validate(schema, decoded, "$")
 }
 ```
 
-第一个 `if` 就是试验 2 里 `call_4` 的那句 `arguments are not valid JSON`。过了这一关，把参数解析成 Go 的值（`decodeNumbers` 在数字上有个讲究，见旁白 1），交给 `validate`，位置从 `$` 开始。
+第一个 `if` 就是试验 2 里 `call_4` 的那句 `arguments are not valid JSON`。解析成功后，把参数交给 `validate`，位置从 `$` 开始。数字的处理见旁白 1。
 
 `validate` 先解析这一层的 schema，查类型和取值：
 
@@ -613,7 +613,7 @@ ok  	afz/tools	1.655s
 
 ### 旁白 1：数字为什么不直接解析成 float64
 
-Go 解析 JSON 时，默认把所有数字都变成 `float64`。这对 `"type":"integer"` 不够用：`float64` 存不下 `1.0000000000000001`，解析出来就是 `1`，一查还是整数。所以 `decodeNumbers` 打开了 `UseNumber`，让数字保持原来的写法（`json.Number`），`matchesType` 再用 `math/big` 的有理数按写法判断是不是整数。测试里写明了两头：`2.0` 算整数，`1.5` 不算。
+Go 解析 JSON 时，默认把所有数字都变成 `float64`。这对 `"type":"integer"` 不够用：`float64` 存不下 `1.0000000000000001`，解析出来就是 `1`，一查还是整数。所以读取参数和 schema 里的枚举值时，`decodeNumbers` 都打开 `UseNumber`，保留数字的原文。`decimalParts` 把它拆成有效数字和十进制指数。例如 `2.0` 化成 2 × 10⁰，是整数；`1.5` 化成 15 × 10⁻¹，有小数部分。比较枚举值时也用这两部分：`12.30` 和 `123e-1` 都化成 123 × 10⁻¹，数值相等；`1.0000000000000001` 和 `1` 仍是两个不同的值。
 
 ### 旁白 2：没认识的关键字，一律放过
 

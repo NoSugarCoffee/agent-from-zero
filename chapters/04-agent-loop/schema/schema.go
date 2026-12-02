@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 // Error is the first violation found.
@@ -24,7 +25,7 @@ type node struct {
 	Type       string                     `json:"type"`
 	Properties map[string]json.RawMessage `json:"properties"`
 	Required   []string                   `json:"required"`
-	Enum       []any                      `json:"enum"`
+	Enum       enumValues                 `json:"enum"`
 	Items      json.RawMessage            `json:"items"`
 }
 
@@ -34,23 +35,23 @@ func Validate(schema, value json.RawMessage) error {
 	if !json.Valid(value) {
 		return &Error{Path: "$", Message: "arguments are not valid JSON"}
 	}
-	decoded, err := decodeNumbers(value)
-	if err != nil {
+	var decoded any
+	if err := decodeNumbers(value, &decoded); err != nil {
 		return err
 	}
 	return validate(schema, decoded, "$")
 }
 
-// decodeNumbers keeps numbers as json.Number so that "integer" is decided by the
-// text of the number, not by what a float64 can hold.
-func decodeNumbers(raw json.RawMessage) (any, error) {
+type enumValues []any
+
+func (values *enumValues) UnmarshalJSON(raw []byte) error {
+	return decodeNumbers(raw, (*[]any)(values))
+}
+
+func decodeNumbers(raw []byte, dst any) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
-	var v any
-	if err := decoder.Decode(&v); err != nil {
-		return nil, err
-	}
-	return v, nil
+	return decoder.Decode(dst)
 }
 
 func validate(schemaRaw json.RawMessage, value any, path string) error {
@@ -121,8 +122,8 @@ func matchesType(want string, value any) bool {
 		if !ok {
 			return false
 		}
-		r, ok := new(big.Rat).SetString(n.String())
-		return ok && r.IsInt()
+		_, exponent := decimalParts(n)
+		return exponent.Sign() >= 0
 	}
 	return typeName(value) == want
 }
@@ -136,8 +137,6 @@ func inEnum(allowed []any, value any) bool {
 	return false
 }
 
-// equal compares decoded JSON values. Schema enums decode with float64 numbers
-// while values decode with json.Number, so numbers are compared by value.
 func equal(a, b any) bool {
 	switch x := a.(type) {
 	case map[string]any:
@@ -163,18 +162,38 @@ func equal(a, b any) bool {
 			}
 		}
 		return true
-	case float64:
-		n, ok := b.(json.Number)
+	case json.Number:
+		y, ok := b.(json.Number)
 		if !ok {
 			return false
 		}
-		r, ok := new(big.Rat).SetString(n.String())
-		if !ok {
-			return false
-		}
-		f, _ := r.Float64()
-		return f == x
+		leftDigits, leftExponent := decimalParts(x)
+		rightDigits, rightExponent := decimalParts(y)
+		return leftDigits == rightDigits && leftExponent.Cmp(rightExponent) == 0
 	default:
 		return a == b
 	}
+}
+
+// decimalParts expresses a JSON number as signed digits times ten to an exponent.
+// Dropping trailing zeros makes 12.30 and 123e-1 equal without expanding large powers of ten.
+func decimalParts(n json.Number) (string, *big.Int) {
+	mantissa, negative := strings.CutPrefix(n.String(), "-")
+	exponent := new(big.Int)
+	if i := strings.IndexAny(mantissa, "eE"); i >= 0 {
+		exponent.SetString(mantissa[i+1:], 10)
+		mantissa = mantissa[:i]
+	}
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	if digits == "" {
+		return "0", exponent.SetInt64(0)
+	}
+	significant := strings.TrimRight(digits, "0")
+	shift := len(digits) - len(significant) - len(fraction)
+	exponent.Add(exponent, big.NewInt(int64(shift)))
+	if negative {
+		significant = "-" + significant
+	}
+	return significant, exponent
 }

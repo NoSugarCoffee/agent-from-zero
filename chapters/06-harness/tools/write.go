@@ -28,6 +28,10 @@ func NewWrite(root string) agent.Tool {
 			if err := os.WriteFile(path, []byte(args.Content), 0o644); err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("Successfully wrote %d bytes to %s", len(args.Content), args.Path), nil
+			unit := "bytes"
+			if len(args.Content) == 1 {
+				unit = "byte"
+			}
+			return fmt.Sprintf("Successfully wrote %d %s to %s", len(args.Content), unit, args.Path), nil
 		})
 }

@@ -33,7 +33,11 @@ func NewRead(root string) agent.Tool {
 			lines := splitLines(string(data))
 			start := max(args.Offset, 1) - 1
 			if args.Offset > len(lines) {
-				return "", fmt.Errorf("Offset %d is beyond end of file (%d lines total)", args.Offset, len(lines))
+				unit := "lines"
+				if len(lines) == 1 {
+					unit = "line"
+				}
+				return "", fmt.Errorf("Offset %d is beyond end of file (%d %s total)", args.Offset, len(lines), unit)
 			}
 			end := len(lines)
 			if args.Limit > 0 {
