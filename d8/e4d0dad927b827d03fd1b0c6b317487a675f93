@@ -1,0 +1,56 @@
+chapters/10-sandbox/cmd/afz/main.go
+  s_864bfb2e1128ac::t_bc71b06b96a0c9 222,230
+chapters/13-skills/harness/session_files.go
+  s_864bfb2e1128ac::t_bc71b06b96a0c9 4,15-16,18-48,50-56,58-59
+chapters/08-sessions/README.md
+  s_864bfb2e1128ac::t_bc71b06b96a0c9 572,575,578,692
+  s_864bfb2e1128ac::t_5188cd942569ca 580
+chapters/11-compaction/harness/session_files.go
+  s_864bfb2e1128ac::t_bc71b06b96a0c9 4,15-16,18-48,50-56,58-59
+chapters/12-retry/cmd/afz/main.go
+  s_864bfb2e1128ac::t_bc71b06b96a0c9 273,281
+chapters/13-skills/cmd/afz/main.go
+  s_864bfb2e1128ac::t_bc71b06b96a0c9 292,300
+chapters/11-compaction/cmd/afz/main.go
+  s_864bfb2e1128ac::t_bc71b06b96a0c9 253,261
+chapters/09-extensions/harness/session_files.go
+  s_864bfb2e1128ac::t_bc71b06b96a0c9 4,15-16,18-48,50-56,58-59
+chapters/08-sessions/cmd/afz/main.go
+  s_864bfb2e1128ac::t_bc71b06b96a0c9 161,169
+chapters/10-sandbox/cmd/afz/main_test.go
+  s_864bfb2e1128ac::t_5188cd942569ca 225-226
+chapters/09-extensions/cmd/afz/main.go
+  s_864bfb2e1128ac::t_bc71b06b96a0c9 163,171
+chapters/11-compaction/cmd/afz/main_test.go
+  s_864bfb2e1128ac::t_5188cd942569ca 226-227
+chapters/12-retry/cmd/afz/main_test.go
+  s_864bfb2e1128ac::t_5188cd942569ca 229-230
+chapters/13-skills/cmd/afz/main_test.go
+  s_864bfb2e1128ac::t_5188cd942569ca 229-230
+chapters/08-sessions/cmd/afz/main_test.go
+  s_864bfb2e1128ac::t_5188cd942569ca 224-225
+chapters/12-retry/harness/session_files.go
+  s_864bfb2e1128ac::t_bc71b06b96a0c9 4,15-16,18-48,50-56,58-59
+chapters/10-sandbox/harness/session_files.go
+  s_864bfb2e1128ac::t_bc71b06b96a0c9 4,15-16,18-48,50-56,58-59
+chapters/09-extensions/cmd/afz/main_test.go
+  s_864bfb2e1128ac::t_5188cd942569ca 224-225
+chapters/08-sessions/harness/session_files.go
+  s_864bfb2e1128ac::t_bc71b06b96a0c9 4,15-16,18-48,50-56,58-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "d8e4d0dad927b827d03fd1b0c6b317487a675f93",
+  "prompts": {},
+  "sessions": {
+    "s_864bfb2e1128ac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2360d-161a-74a1-adec-43541fb4e299",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
