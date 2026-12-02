@@ -9,12 +9,22 @@ import (
 	"afz/harness"
 )
 
-func TestSessionDir(t *testing.T) {
-	if filepath.Separator != '/' {
-		t.Skip("the expected path is written with slashes")
-	}
-	if got, want := harness.SessionDir("/home/u", "/work/my app"), "/home/u/.afz/sessions/--work-my app--"; got != want {
-		t.Errorf("SessionDir = %q, want %q", got, want)
+func TestSessionDirsKeepDistinctProjectsApart(t *testing.T) {
+	home := t.TempDir()
+	for _, pair := range [][2]string{
+		{"/work/a-b", "/work/a/b"},
+		{"/work/猫-狗", "/work/猫/狗"},
+		{"/work/Case", "/work/case"},
+	} {
+		dir := harness.SessionDir(home, pair[0])
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(dir, "first.jsonl"), "")
+		path, found, err := harness.MostRecentSession(harness.SessionDir(home, pair[1]))
+		if err != nil || found {
+			t.Errorf("looking up %q after saving in %q found %q, %v; want no session", pair[1], pair[0], path, err)
+		}
 	}
 }
 
