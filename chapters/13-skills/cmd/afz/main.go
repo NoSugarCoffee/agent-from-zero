@@ -288,9 +288,8 @@ func openSession(d deps, cwd string, choice sessionChoice) (*harness.SessionMana
 	if err != nil {
 		return nil, fmt.Errorf("find the home directory for the session files: %w; pass --session <file> or --no-session", err)
 	}
-	dir := harness.SessionDir(home, cwd)
 	if choice.continueLast {
-		path, found, err := harness.MostRecentSession(dir)
+		path, found, err := harness.MostRecentProjectSession(home, cwd)
 		if err != nil {
 			return nil, err
 		}
@@ -298,7 +297,7 @@ func openSession(d deps, cwd string, choice sessionChoice) (*harness.SessionMana
 			return harness.OpenSession(path)
 		}
 	}
-	return harness.OpenSession(harness.NewSessionPath(dir, d.Now()))
+	return harness.OpenSession(harness.NewSessionPath(harness.SessionDir(home, cwd), d.Now()))
 }
 
 // runOnce runs a one-prompt mode, where Ctrl+C cancels ctx: that aborts the run

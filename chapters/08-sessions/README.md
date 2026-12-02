@@ -569,13 +569,15 @@ message_end 时文件有 5 行
 
 demo 自己给了文件路径。`afz` 得自己决定会话存在哪儿，以及 `-c` 接着的「上次」是哪一个。
 
-存在哪儿由 `SessionDir` 和 `NewSessionPath` 决定。每个工作目录有自己的子目录，名字是工作目录的路径去掉开头的分隔符、其余的分隔符换成 `-`、两头加 `--`；文件名是会话开始的时刻，用 UTC 写到纳秒。在 `~/work/my app` 里启动 `afz`，会话会存成这样（`you` 换成你的用户名，文件名里的时刻是举例）：
+每个工作目录有自己的会话目录。`SessionDir` 对工作目录的完整绝对路径求 SHA-256，把结果写成 64 位十六进制目录名。`/work/a-b` 和 `/work/a/b` 因此会找到各自的会话。在 `/work/a-b` 里运行 `afz`，会话文件的路径如下。文件名里的时间是会话开始的 UTC 时刻，精确到纳秒。
 
 ```
-~/.afz/sessions/--Users-you-work-my app--/20261201T063015.482913000Z.jsonl
+~/.afz/sessions/812eaaeb954ad14b8dc93eec80cd38196f84eea8f6007ca945063020b6af5933/20261201T063015.482913000Z.jsonl
 ```
 
-`-c` 在这个目录里找 `MostRecentSession`，也就是修改时间最新的那个 `.jsonl`。按修改时间而不是按文件名找，是因为文件名记的是会话什么时候开始的；你接着聊过一个旧会话，它的修改时间就是刚才，下次 `-c` 接的还是它。
+`-c` 先在这个目录里找修改时间最新的 `.jsonl`。文件名记录创建时间，修改时间记录上一次对话。接着一个旧会话聊过一句，它就会成为下次 `-c` 找到的会话。
+
+旧版把路径里的分隔符换成短横线，`/work/a-b` 和 `/work/a/b` 都会存进 `--work-a-b--`，会话头里也没有工作目录。升级后，如果新目录里没有会话，`-c` 只会自动打开能从旧目录名确定归属的会话，例如 `/work` 对应的 `--work--`。要接着聊上例中的旧会话，可以自己选定文件，例如 `afz --session ~/.afz/sessions/--work-a-b--/20261201T063015.482913000Z.jsonl`。把示例中的时间戳换成你选的文件名里的时间戳。
 
 `cmd/afz/main.go` 里的 `openSession` 按开关选：
 
@@ -687,7 +689,7 @@ ok  	afz/tools	6.514s
 
 **pi 不拦分支，发请求时再补结果。** pi 的 `navigateTree` 开始前检查[没有在运行](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L4143)、[没有在压缩](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L4146)、[目标记录存在](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts#L4165)，不看路径上的工具调用有没有结果，叶子可以停在工具调用上。没有结果的工具调用，由第 5 章对照 pi 里说过的那道保险处理：把对话转成请求时，[遇到新的用户消息，先给没有结果的调用补上结果](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/transform-messages.ts#L243)，文字是 [`No result provided`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/ai/src/api/transform-messages.ts#L196)。这道保险补的是每次发出去的请求，在模型层。我们的模型层没有它，所以在会话这一层做了两件事：打开时补结果并写进文件，分支时拒绝停在工具调用上。
 
-**会话放在哪，「上次」怎么找。** pi 的会话默认放在 [`~/.pi/agent/sessions/` 下按工作目录分的子目录里](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/sessions.md#L66)，子目录名是[工作目录去掉开头的分隔符，把 `/`、`\` 和 `:` 换成 `-`，两头加 `--`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L592)，我们的 `SessionDir` 照的就是它。文件名是[时间戳加会话 id](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1091)。`--continue` 调 [`continueRecent`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1815)，它找的是[修改时间最新、会话头合法的那个 `.jsonl`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L754)，找不到就新建。`--no-session` [用一个只在内存里的会话](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/main.ts#L406)。
+**会话放在哪，「上次」怎么找。** pi 的会话默认放在 [`~/.pi/agent/sessions/` 下按工作目录分的子目录里](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/sessions.md#L66)，子目录名是[工作目录去掉开头的分隔符，把 `/`、`\` 和 `:` 换成 `-`，两头加 `--`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L592)。教程用完整路径的 SHA-256 区分包含短横线的目录。pi 的文件名是[时间戳加会话 id](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1091)。`--continue` 调 [`continueRecent`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1815)，它找的是[修改时间最新、会话头合法的那个 `.jsonl`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L754)，找不到就新建。`--no-session` [用一个只在内存里的会话](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/main.ts#L406)。
 
 **pi 的 `SessionManager` 没有锁。** JavaScript 的代码跑在一个线程上，pi 写文件用的是同步的 [`appendFileSync`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/session-manager.ts#L1199)，一次追加从头到尾不会有别的代码插进来。Go 的存盘监听器和 `RunInteractive` 的主循环真的跑在两个 goroutine 上，所以要第 7 步的那把锁。
 

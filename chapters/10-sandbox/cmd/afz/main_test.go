@@ -222,6 +222,8 @@ func TestContinueLegacySession(t *testing.T) {
 		safe        bool
 	}{
 		{"/work", "--work--", true},
+		{"/work-", "--work---", true},
+		{"/other", "--Other--", false},
 		{"/work/a/b", "--work-a-b--", false},
 		{"/work/a-b", "--work-a-b--", false},
 	} {
