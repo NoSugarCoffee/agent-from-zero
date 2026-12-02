@@ -1,0 +1,45 @@
+chapters/07-modes/README.md
+  s_864bfb2e1128ac::t_4f81de54867eaf 141,362,365-368,374,385,391,406,412
+chapters/09-extensions/README.md
+  s_864bfb2e1128ac::t_4f81de54867eaf 77
+chapters/00-map/README.md
+  s_864bfb2e1128ac::t_4f81de54867eaf 42,117
+chapters/11-compaction/README.md
+  s_864bfb2e1128ac::t_4f81de54867eaf 99,161
+chapters/12-retry/README.md
+  s_864bfb2e1128ac::t_4f81de54867eaf 99,107
+chapters/14-beyond/README.md
+  s_864bfb2e1128ac::t_4f81de54867eaf 54,88
+chapters/01-messages/diagram/growing.svg
+  s_864bfb2e1128ac::t_4f81de54867eaf 53,55,98,100
+chapters/05-agent/README.md
+  s_864bfb2e1128ac::t_4f81de54867eaf 830,904
+chapters/13-skills/README.md
+  s_864bfb2e1128ac::t_4f81de54867eaf 125
+chapters/01-messages/README.md
+  s_864bfb2e1128ac::t_4f81de54867eaf 90,92,94,150,195
+docs/diagrams/ch01/growing.py
+  s_864bfb2e1128ac::t_4f81de54867eaf 35,38,71,77
+README.md
+  s_864bfb2e1128ac::t_4f81de54867eaf 56,146
+chapters/06-harness/README.md
+  s_864bfb2e1128ac::t_4f81de54867eaf 565
+chapters/10-sandbox/README.md
+  s_864bfb2e1128ac::t_4f81de54867eaf 91
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "cf78cae49e4648fc590875ea15f5bcf2c2c71125",
+  "prompts": {},
+  "sessions": {
+    "s_864bfb2e1128ac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2360d-161a-74a1-adec-43541fb4e299",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
