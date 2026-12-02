@@ -49,7 +49,7 @@ func TestWriteOverwrites(t *testing.T) {
 
 func TestWriteAbsolutePath(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "abs.txt")
-	if got := runWrite(t.TempDir(), `{"path":`+quote(path)+`,"content":"x"}`); got.IsError || got.Text != "Successfully wrote 1 bytes to "+path {
+	if got := runWrite(t.TempDir(), `{"path":`+quote(path)+`,"content":"x"}`); got.IsError || got.Text != "Successfully wrote 1 byte to "+path {
 		t.Fatalf("result: %+v", got)
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != "x" {

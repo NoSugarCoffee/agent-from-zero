@@ -22,7 +22,6 @@ func NewEdit(root string) agent.Tool {
 		"Edit a file by replacing exact text. oldText must match exactly one place in the file.",
 		[]byte(`{"type":"object","properties":{"path":{"type":"string"},"oldText":{"type":"string"},"newText":{"type":"string"}},"required":["path","oldText","newText"]}`),
 		func(ctx context.Context, args editArgs) (string, error) {
-			// strings.Count reports an empty string as found before every character and at the end.
 			if args.OldText == "" {
 				return "", errors.New("oldText must not be empty")
 			}
@@ -35,19 +34,20 @@ func NewEdit(root string) agent.Tool {
 				return "", err
 			}
 			content := string(data)
-			// Replacing only an unambiguous match keeps the model from editing a place it did not mean.
-			switch n := strings.Count(content, args.OldText); {
-			case n == 0:
+			first := strings.Index(content, args.OldText)
+			if first < 0 {
 				return "", fmt.Errorf("Could not find the exact text in %s. The old text must match exactly, including whitespace and newlines.", args.Path)
-			case n > 1:
-				return "", fmt.Errorf("Found %d occurrences of the text in %s. The text must be unique. Provide more context to make it unique.", n, args.Path)
+			}
+			if strings.Contains(content[first+1:], args.OldText) {
+				return "", fmt.Errorf("Found multiple matches for the text in %s. The text must be unique. Provide more context to make it unique.", args.Path)
 			}
 			if args.NewText == args.OldText {
 				return "", fmt.Errorf("No changes made to %s. The replacement text is identical to the original.", args.Path)
 			}
 			// WriteFile truncates an existing file in place, so its permission bits stay as they were;
 			// the mode argument only applies to a newly created file.
-			if err := os.WriteFile(path, []byte(strings.Replace(content, args.OldText, args.NewText, 1)), 0o644); err != nil {
+			updated := content[:first] + args.NewText + content[first+len(args.OldText):]
+			if err := os.WriteFile(path, []byte(updated), 0o644); err != nil {
 				return "", err
 			}
 			return fmt.Sprintf("Successfully replaced text in %s.", args.Path), nil

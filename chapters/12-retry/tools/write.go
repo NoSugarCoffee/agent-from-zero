@@ -23,6 +23,10 @@ func NewWrite(e env.ExecutionEnv) agent.Tool {
 			if err := e.WriteFile(ctx, args.Path, []byte(args.Content)); err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("Successfully wrote %d bytes to %s", len(args.Content), args.Path), nil
+			unit := "bytes"
+			if len(args.Content) == 1 {
+				unit = "byte"
+			}
+			return fmt.Sprintf("Successfully wrote %d %s to %s", len(args.Content), unit, args.Path), nil
 		})
 }

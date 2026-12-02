@@ -53,14 +53,16 @@ func TestEditReplacesTheOnlyMatch(t *testing.T) {
 
 func TestEditRejectsMissingAndAmbiguousText(t *testing.T) {
 	root := t.TempDir()
-	const content = "x\nx\nx\n"
+	const content = "x\nx\nx\nbanana"
 	path := writeFile(t, root, "a.txt", content, 0o644)
 
 	cases := []struct{ args, want string }{
 		{`{"path":"a.txt","oldText":"y","newText":"z"}`,
 			"Could not find the exact text in a.txt. The old text must match exactly, including whitespace and newlines."},
+		{`{"path":"a.txt","oldText":"ana","newText":"z"}`,
+			"Found multiple matches for the text in a.txt. The text must be unique. Provide more context to make it unique."},
 		{`{"path":"a.txt","oldText":"x","newText":"z"}`,
-			"Found 3 occurrences of the text in a.txt. The text must be unique. Provide more context to make it unique."},
+			"Found multiple matches for the text in a.txt. The text must be unique. Provide more context to make it unique."},
 	}
 	for _, c := range cases {
 		if got := runEdit(t, root, c.args); !got.IsError || got.Text != c.want {
