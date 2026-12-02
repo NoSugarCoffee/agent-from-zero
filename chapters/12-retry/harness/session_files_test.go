@@ -28,6 +28,30 @@ func TestSessionDirsKeepDistinctProjectsApart(t *testing.T) {
 	}
 }
 
+func TestSessionDirMatchesDocumentedPath(t *testing.T) {
+	home := t.TempDir()
+	want := filepath.Join(home, ".afz", "sessions", "812eaaeb954ad14b8dc93eec80cd38196f84eea8f6007ca945063020b6af5933")
+	if got := harness.SessionDir(home, "/work/a-b"); got != want {
+		t.Errorf("session directory = %q, want %q", got, want)
+	}
+}
+
+func TestMostRecentProjectSessionPrefersCurrentLayout(t *testing.T) {
+	home := t.TempDir()
+	current := filepath.Join(harness.SessionDir(home, "/work"), "current.jsonl")
+	legacy := filepath.Join(home, ".afz", "sessions", "--work--", "legacy.jsonl")
+	writeFile(t, current, "")
+	writeFile(t, legacy, "")
+	earlier := time.Unix(1, 0)
+	if err := os.Chtimes(current, earlier, earlier); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := harness.MostRecentProjectSession(home, "/work")
+	if err != nil || !found || got != current {
+		t.Errorf("continuing with both layouts present = %q, %t, %v; want %q", got, found, err, current)
+	}
+}
+
 func TestNewSessionPath(t *testing.T) {
 	dir := t.TempDir()
 	want := filepath.Join(dir, "20261201T030405.000000006Z.jsonl")
