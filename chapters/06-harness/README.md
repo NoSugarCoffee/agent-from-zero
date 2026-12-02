@@ -227,7 +227,7 @@ hello.sh 现在是：echo hello
 echo hello world
 ```
 
-`edit` 那一步成了 `[出错]`：找到 2 处，要求只有 1 处。最后两行是磁盘上的文件，一个字没动。假模型不看结果，照旧念了「改好了」，这句是台词，现在它是错的；真模型下一轮会读到这条出错的结果。
+`edit` 那一步成了 `[出错]`：有多处匹配，工具要求原文只出现一次。最后两行是磁盘上的文件，一个字没动。假模型不看结果，照旧念了「改好了」，这句是台词，现在它是错的；真模型下一轮会读到这条出错的结果。
 
 ![纸上写着 echo hello 和 echo hello world，两处 hello 都被红圈圈住，铁头举着写有 hello、挂着 oldText 标签的卡片贴上去，嘴张成小圆圈，不知道该对哪一处](illustration/03-which-hello.png)
 
@@ -700,7 +700,7 @@ hello.sh 现在是：echo 你好
 			}
 ```
 
-找到第一处后，从它的起点往后移一个字节继续找，这样连重叠的匹配也能发现。比如 `banana` 里的 `ana` 分别从第 2 个和第 4 个字节开始。0 次多半是模型记错了原文，差一个空格、一层缩进都对不上，错误信息提醒它空白和换行也要一模一样。多于 1 次就是试验 3。恰好 1 次才往下走：
+找到第一处后，从它的起点往后移一个字节继续找，这样连重叠的匹配也能发现。比如 `banana` 里的 `ana` 分别从第 2 个和第 4 个字节开始。一处也找不到，多半是模型记错了原文，差一个空格、一层缩进都对不上，错误信息提醒它空白和换行也要一模一样。多于 1 次就是试验 3。恰好 1 次才往下走：
 
 ```go
 			updated := content[:first] + args.NewText + content[first+len(args.OldText):]
@@ -1104,7 +1104,7 @@ func resolvePath(path string) (string, error) {
 
 **每个目录认五个文件名，先读全局的那一份。** [`loadContextFileFromDir`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/resource-loader.ts#L214) 在一个目录里[依次试五个名字](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/resource-loader.ts#L215)：`AGENTS.override.md`、`AGENTS.md`、`AGENTS.MD`、`CLAUDE.md`、`CLAUDE.MD`，取第一个存在的。[`loadProjectContextFiles`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/resource-loader.ts#L262) [先读全局目录里的那一份](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/resource-loader.ts#L272)（[默认是 `~/.pi/agent`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/config.ts#L634)），再从工作目录[一直往上走到根](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/resource-loader.ts#L296)，每找到一份就[插到最前面](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/resource-loader.ts#L292)，所以也是外层在前。它没有 `ceiling`。pi 的文档说，全局那一份是[对所有工作目录都生效的用户说明](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/configuration.md#L18)，一份说明文件[对它所在的目录和下面的所有目录生效](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/configuration.md#L43)。碰到读不了的文件，pi [打印一条警告，接着试下一个名字](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/resource-loader.ts#L228)；我们选择报错停下。
 
-**`edit` 一次收一组替换，精确匹配不上再宽松地匹配一次。** pi 的 `edit` 的参数是 `path` 和[一个 `edits` 数组](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit.ts#L32)，每项一对 `oldText`、`newText`，每一项都[对着原文件匹配，不是对着上一项改完的结果](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit-diff.ts#L337)。[`fuzzyFindText`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit-diff.ts#L250) 先精确地找，找不到就把两边都[归一化](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit-diff.ts#L77)再找一次：去掉行尾的空白，弯引号换成直引号，各种横线换成 `-`，特殊空格换成普通空格。恰好一处的要求和我们一样，[多于一处就报错](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit-diff.ts#L372)，[错误信息](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit-diff.ts#L310)也几乎相同。pi 选择加这一层宽松匹配，[更新记录里有一条](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/CHANGELOG.md#L3695)讲到它的用处：把 Unicode 的兼容写法也归一以后，误报的「找不到 oldText」少了，举的例子是中日韩文字和全角字符。我们只做精确匹配，一次一处。
+**`edit` 一次收一组替换，精确匹配不上再宽松地匹配一次。** pi 的 `edit` 的参数是 `path` 和[一个 `edits` 数组](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit.ts#L32)，每项一对 `oldText`、`newText`，每一项都[对着原文件匹配，不是对着上一项改完的结果](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit-diff.ts#L337)。[`fuzzyFindText`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit-diff.ts#L250) 先精确地找，找不到就把两边都[归一化](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit-diff.ts#L77)再找一次：去掉行尾的空白，弯引号换成直引号，各种横线换成 `-`，特殊空格换成普通空格。pi 用 [`split` 统计互不重叠的匹配](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit-diff.ts#L290)，数到多处就[报错并给出次数](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit-diff.ts#L310)。例如把 `banana` 里的 `ana` 换成 `X`，pi 数到一处，结果是 `bXna`。本章的工具也检查重叠的起点，因此会拒绝这次编辑，文件仍是 `banana`。pi 选择加这一层宽松匹配，[更新记录里有一条](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/CHANGELOG.md#L3695)讲到它的用处：把 Unicode 的兼容写法也归一以后，误报的「找不到 oldText」少了，举的例子是中日韩文字和全角字符。我们只做精确匹配，一次一处。
 
 **同一个文件的修改排队。** pi 的 `edit` 和 `write` 都把读写包在 [`withFileMutationQueue`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/file-mutation-queue.ts#L32) 里（[`edit.ts`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/edit.ts#L158)、[`write.ts`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/write.ts#L66)），同一个文件的修改一个接一个，不同的文件照样并行。它认文件用的是 [`realpath`](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/tools/file-mutation-queue.ts#L19)，符号链接和它指向的文件算同一个；我们只把路径理干净，这两个算两个文件。
 

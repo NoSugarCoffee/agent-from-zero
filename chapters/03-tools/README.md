@@ -257,7 +257,7 @@ type node struct {
 }
 ```
 
-字段后面反引号里的 `json:"type"` 是标签（tag），告诉 Go 解析 JSON 时这个字段对应哪个键。没有对应字段的键，解析时直接丢掉，「只认五个」就是这么来的。`Properties` 和 `Items` 里装的还是 JSON Schema，先原样留着，用到时再解析。`enumValues` 的 `UnmarshalJSON` 调用 `decodeNumbers`，把枚举里的数字保留成 `json.Number`。
+字段后面反引号里的 `json:"type"` 是标签（tag），告诉 Go 解析 JSON 时这个字段对应哪个键。没有对应字段的键，解析时直接丢掉，「只认五个」就是这么来的。`Properties` 和 `Items` 里装的还是 JSON Schema，先原样留着，用到时再解析。解码 `enum` 字段时，`encoding/json` 会自动调用 `enumValues` 的 `UnmarshalJSON` 方法。这个方法用 `decodeNumbers` 读取枚举值，把枚举里的数字保留成 `json.Number`。
 
 入口：
 
@@ -344,7 +344,11 @@ func Validate(schema, value json.RawMessage) error {
 
 ![左边是 schema 树，右边是参数 {"path":"a","tags":["x",1]}，validate 从 $ 走到 $.tags[1]，出错的节点 1 标红，铁头指着它](diagram/schema-walk.svg)
 
-第二个元素 `1` 不是字符串，报在 `$.tags[1]`；`opts` 里缺了 `deep`，报在 `$.opts`。跑一下：
+第二个元素 `1` 不是字符串，报在 `$.tags[1]`；`opts` 里缺了 `deep`，报在 `$.opts`。
+
+如果你在自己建的目录里跟写，完整实现见本章的 `schema/schema.go`。除了判断类型的 `typeName`、`matchesType` 和比较枚举值的 `inEnum`、`equal`，还要写上 `enumValues` 类型及其 `UnmarshalJSON` 方法、`decodeNumbers` 和 `decimalParts`。旁白 1 解释为什么数字要单独处理。
+
+现在运行测试：
 
 ```
 go test ./schema
@@ -353,8 +357,6 @@ go test ./schema
 ```
 ok  	afz/schema	0.509s
 ```
-
-过了。最后的耗时你那里会不一样。剩下的 `typeName`、`matchesType`、`inEnum`、`equal` 都是对照类型、比较取值的小函数，照着文件抄就行。
 
 ### 第 2 步：工具长什么样（`agent/tool.go`）
 
